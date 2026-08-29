@@ -1,0 +1,20 @@
+{
+  "name": "Use Me Delivery",
+  "short_name": "Delivery",
+  "description": "Fast and reliable delivery service for groceries, food, and more.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#111827",
+  "theme_color": "#f59e0b",
+  "orientation": "portrait",
+  "lang": "ta",
+  "dir": "ltr",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/3076/3076127.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
