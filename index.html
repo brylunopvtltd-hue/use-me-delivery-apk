@@ -4,6 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Use Me Delivery - Store</title>
+    <!-- PWA Manifest & Theme -->
+    <meta name="theme-color" content="#f59e0b">
+    <link rel="manifest" href="data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22Use%20Me%20Delivery%22%2C%22short_name%22%3A%22Delivery%22%2C%22start_url%22%3A%22.%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23111827%22%2C%22theme_color%22%3A%22%23f59e0b%22%7D">
+    
     <style>
         :root {
             --primary-color: #f59e0b;
@@ -510,7 +514,6 @@
                 const phone = "94752351751";
                 const text = `*NEW ORDER - USE ME DELIVERY*%0A%0A👤 Name: ${name}%0A🛍️ Items: ${desc}${locText}`;
 
-                // வாட்ஸ்அப்பிற்கு ரீடைரக்ட் செய்ய
                 window.location.href = `https://wa.me/${phone}?text=${text}`;
             },
 
@@ -532,4 +535,4 @@
         };
     </script>
 </body>
-</html>
+    </html>
