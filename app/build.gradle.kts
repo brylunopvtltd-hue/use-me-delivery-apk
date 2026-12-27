@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "lk.useme.superapp"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "lk.useme.superapp"
