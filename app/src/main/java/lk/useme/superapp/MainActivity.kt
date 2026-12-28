@@ -603,7 +603,7 @@ private fun TeamMemberCard(
     onApprove: (String) -> Unit
 ) {
     var selectedRole by remember(member.id, member.role) {
-        mutableStateOf(member.role.takeIf { it in OwnerTeamRepository.TEAM_ROLES } ?: "reseller")
+        mutableStateOf(member.requestedRole.takeIf { it in OwnerTeamRepository.TEAM_ROLES } ?: member.role.takeIf { it in OwnerTeamRepository.TEAM_ROLES } ?: "reseller")
     }
     var roleMenuExpanded by remember { mutableStateOf(false) }
 
@@ -627,6 +627,12 @@ private fun TeamMemberCard(
                 style = MaterialTheme.typography.labelMedium,
                 color = if (member.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
             )
+            if (member.requestedRole.isNotBlank()) {
+                Text(
+                    "Requested: " + member.requestedRole.replace("_", " "),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
             if (member.id == currentUserId) {
                 Text("Current Owner account", style = MaterialTheme.typography.bodySmall)
             } else {
