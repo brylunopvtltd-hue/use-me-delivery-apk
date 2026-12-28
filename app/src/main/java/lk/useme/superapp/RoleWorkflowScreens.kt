@@ -269,6 +269,7 @@ fun ResellerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
 @Composable
 fun StaffPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
     var orders by remember { mutableStateOf<List<WorkflowOrder>>(emptyList()) }
+    var workHistory by remember { mutableStateOf<List<WorkHistoryRecord>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var busyOrderId by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -281,6 +282,7 @@ fun StaffPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
         error = null
         try {
             orders = RoleWorkflowRepository.loadStaffOrders(user.accessToken)
+            workHistory = RoleWorkflowRepository.loadWorkHistory(user.userId, user.accessToken)
         } catch (e: Exception) {
             error = e.message ?: "Unable to load the staff order queue."
         } finally {
@@ -345,6 +347,23 @@ fun StaffPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
             }
         }
         notice?.let { PortalNotice(it) }
+        Text("My work history (${workHistory.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (!loading && workHistory.isEmpty() && error == null) {
+            Text("Your completed actions will appear here.")
+        }
+        workHistory.forEach { event ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(event.action.uppercase() + " • " + event.entityType.replace("_", " "), fontWeight = FontWeight.SemiBold)
+                    if (event.detail.isNotBlank()) Text(event.detail, style = MaterialTheme.typography.bodySmall)
+                    Text(event.createdAt, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
     }
 }
 
