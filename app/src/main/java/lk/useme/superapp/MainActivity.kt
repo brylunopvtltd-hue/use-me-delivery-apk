@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val UseMeColors = lightColorScheme(
@@ -89,6 +90,20 @@ private fun UseMeApp() {
     val signOut: () -> Unit = {
         SessionStore.clear(context)
         signedInUser = null
+    }
+
+    LaunchedEffect(signedInUser?.refreshToken) {
+        val activeUser = signedInUser ?: return@LaunchedEffect
+        while (true) {
+            delay(45 * 60 * 1000L)
+            try {
+                signedInUser = AuthRepository.refreshSession(context, activeUser.refreshToken)
+            } catch (_: Exception) {
+                SessionStore.clear(context)
+                signedInUser = null
+                break
+            }
+        }
     }
 
     if (restoringSession) {
