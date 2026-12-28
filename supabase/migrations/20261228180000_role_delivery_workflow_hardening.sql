@@ -487,16 +487,7 @@ begin
     select 1
     from pg_catalog.jsonb_array_elements(p_items) as e(value)
     where (e.value ->> 'product_id') is null
-       or COALESCE(e.value ->> 'quantity', '') !~ '^[1-9][0-9]*
-    raise exception 'Each order item needs a valid product and positive quantity';
-  end if;
-
-  if (
-    select pg_catalog.count(*)
-    from pg_catalog.jsonb_array_elements(p_items)
-  ) <> (
-    select pg_catalog.count(distinct ((e.value ->> 'product_id')::uuid))
-    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+       or COALESCE(e.value ->> 'quantity', '') !~ '^[1-9][0-9]*$'
   ) then
     raise exception 'Each product may appear only once in an order';
   end if;
