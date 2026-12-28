@@ -17,24 +17,28 @@ The Owner remains the real actor when operating another role's workflow. These a
 - Native Android application written in Kotlin with Jetpack Compose.
 - Apache-2.0 project license.
 - No Google Play Services, Firebase, proprietary analytics, advertising SDKs or embedded third-party API secrets.
-- Backend authentication and data access will be connected only after the selected Supabase project, schema and Row Level Security policies have been verified.
+- Supabase password sign-in is implemented through HTTPS Auth and the signed-in user's own `profiles` row is checked before a role portal can open. The app verifies the signed JWT `app_metadata.role` against the active profile role.
+- No self-registration is exposed in the app. Accounts must be provisioned and approved by the Owner.
+- Access and refresh tokens are currently kept in process memory only, not written to disk; closing the app requires signing in again. A reviewed Android Keystore-backed session store is a later task.
 - The app must not contain service-role keys or Cloudflare secrets.
 - Network traffic must use HTTPS. Cleartext traffic is disabled.
 - No demo business records or fake dashboard metrics.
 
 ## Current status
 
-This branch is the initial native Android foundation. It is not a production-ready app and does not yet authenticate users or access business data.
+This branch is an early native Android foundation with an initial Supabase sign-in flow and a role-gated placeholder screen. The five full business portals, session persistence, and production security migration are not complete. A publishable key must be supplied at build time to enable network sign-in.
 
 ## Build
 
-Requires JDK 17 and Android SDK Platform 37.
+Requires JDK 17 and Android SDK Platform 36.
 
 ```sh
 gradle :app:assembleDebug
 ```
 
 The project uses the Gradle version declared in the CI workflow. A Gradle wrapper will be added once the build is verified in a controlled build environment.
+
+To enable Supabase sign-in locally, provide `USEME_SUPABASE_PUBLISHABLE_KEY` as an environment variable (or `-PsupabasePublishableKey=...`). Do not use a `service_role` or secret key. GitHub Actions reads the optional repository secret `USEME_SUPABASE_PUBLISHABLE_KEY`; without it, the app builds but sign-in stays disabled.
 
 ## F-Droid preparation
 
