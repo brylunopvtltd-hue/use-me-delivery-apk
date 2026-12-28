@@ -41,6 +41,8 @@ def main() -> int:
             "staff fulfilment transition": "create or replace function public.staff_set_order_status",
             "rider order detail scope": 'create policy "orders read scoped"',
             "stock reservation": "set stock = stock - v_quantity",
+            "duplicate product lines rejected": "count(distinct (e.value ->> 'product_id')::uuid)",
+            "order item cap": "jsonb_array_length(p_items) > 50",
             "stock restoration on cancellation": "set stock = stock + v_item.quantity",
             "product gallery table": "create table if not exists public.product_images",
             "product image bucket": "'useme-products'",
