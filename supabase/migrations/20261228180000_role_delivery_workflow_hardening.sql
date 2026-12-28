@@ -487,7 +487,840 @@ begin
     select 1
     from pg_catalog.jsonb_array_elements(p_items) as e(value)
     where (e.value ->> 'product_id') is null
-       or COALESCE(e.value ->> 'quantity', '') !~ '^[1-9][0-9]*  ) then
+       or COALESCE(e.value ->> 'quantity', '') !~ '^[1-9][0-9]*
+    raise exception 'Each order item needs a valid product and positive quantity';
+  end if;
+
+  if (
+    select pg_catalog.count(*)
+    from pg_catalog.jsonb_array_elements(p_items)
+  ) <> (
+    select pg_catalog.count(distinct ((e.value ->> 'product_id')::uuid))
+    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+  ) then
+    raise exception 'Each product may appear only once in an order';
+  end if;
+
+  if not exists (
+    select 1 from public.shops s
+    where s.id = p_shop_id and s.status = 'approved'
+  ) then
+    raise exception 'This shop is not approved for marketplace orders';
+  end if;
+
+  -- Stable lock order avoids deadlocks when orders contain multiple products.
+  for v_item in
+    select e.value
+    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+    order by e.value ->> 'product_id'
+  loop
+    v_product_id := (v_item ->> 'product_id')::uuid;
+    v_quantity := (v_item ->> 'quantity')::integer;
+
+    select p.price_lkr, p.stock
+      into v_price, v_stock
+    from public.products p
+    where p.id = v_product_id
+      and p.shop_id = p_shop_id
+      and p.status = 'active'
+    for update;
+
+    if not found then
+      raise exception 'A selected product is no longer available';
+    end if;
+
+    if v_stock < v_quantity then
+      raise exception 'Insufficient stock for a selected product';
+    end if;
+
+    update public.products
+       set stock = stock - v_quantity,
+           status = case when stock - v_quantity = 0
+                         then 'out_of_stock' else 'active' end
+     where id = v_product_id;
+
+    v_subtotal := v_subtotal + (v_price * v_quantity);
+  end loop;
+
+  v_random_bytes := extensions.gen_random_bytes(4);
+  v_delivery_otp := (
+    10000000 + (
+      (
+        pg_catalog.get_byte(v_random_bytes, 0)::bigint * 16777216
+        + pg_catalog.get_byte(v_random_bytes, 1)::bigint * 65536
+        + pg_catalog.get_byte(v_random_bytes, 2)::bigint * 256
+        + pg_catalog.get_byte(v_random_bytes, 3)::bigint
+      ) % 90000000
+    )
+  )::text;
+
+  insert into public.orders (
+    reseller_id, shop_id, customer_name, customer_phone, delivery_address,
+    notes, status, subtotal_lkr, delivery_fee_lkr, commission_lkr
+  )
+  values (
+    v_uid, p_shop_id, pg_catalog.btrim(p_customer_name),
+    pg_catalog.btrim(p_customer_phone), pg_catalog.btrim(p_delivery_address),
+    COALESCE(p_notes, ''), 'submitted', v_subtotal,
+    p_delivery_fee_lkr, 0
+  )
+  returning * into v_order;
+
+  insert into public.order_delivery_secrets (order_id, otp_hash)
+  values (v_order.id, extensions.crypt(v_delivery_otp, extensions.gen_salt('bf')));
+
+  for v_item in
+    select e.value
+    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+    order by e.value ->> 'product_id'
+  loop
+    v_product_id := (v_item ->> 'product_id')::uuid;
+    v_quantity := (v_item ->> 'quantity')::integer;
+
+    select p.price_lkr into v_price
+    from public.products p
+    where p.id = v_product_id and p.shop_id = p_shop_id;
+
+    insert into public.order_items (order_id, product_id, quantity, unit_price_lkr)
+    values (v_order.id, v_product_id, v_quantity, v_price);
+  end loop;
+
+  return pg_catalog.to_jsonb(v_order) || pg_catalog.jsonb_build_object('delivery_otp', v_delivery_otp);
+end;
+$$;
+
+revoke all on function public.create_reseller_order(uuid, text, text, text, text, numeric, jsonb)
+  from public, anon;
+grant execute on function public.create_reseller_order(uuid, text, text, text, text, numeric, jsonb)
+  to authenticated;
+
+-- Staff advances submitted -> processing -> ready. The ready transition also
+-- creates the rider queue row. Owner may additionally cancel an uncompleted
+-- order; cancellation restores its reserved product stock exactly once.
+create or replace function public.staff_set_order_status(
+  p_order_id uuid,
+  p_new_status text
+)
+returns public.orders
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_role text := auth.jwt() -> 'app_metadata' ->> 'role';
+  v_order public.orders;
+  v_item record;
+begin
+  if v_uid is null
+     or v_role not in ('owner', 'staff')
+     or not exists (
+       select 1 from public.profiles p
+       where p.id = v_uid and p.role = v_role and p.is_active = true
+     )
+  then
+    raise exception 'Only active Owner or Staff accounts can process orders';
+  end if;
+
+  select * into v_order
+  from public.orders o
+  where o.id = p_order_id
+  for update;
+
+  if not found then
+    raise exception 'Order was not found';
+  end if;
+
+  if v_role = 'staff' and not (
+    (v_order.status = 'submitted' and p_new_status = 'processing')
+    or (v_order.status = 'processing' and p_new_status = 'ready')
+  ) then
+    raise exception 'Staff may only advance submitted -> processing -> ready';
+  end if;
+
+  if v_role = 'owner' and not (
+    (v_order.status = 'submitted' and p_new_status in ('processing', 'cancelled'))
+    or (v_order.status = 'processing' and p_new_status in ('ready', 'cancelled'))
+    or (v_order.status = 'ready' and p_new_status = 'cancelled')
+  ) then
+    raise exception 'This Owner order transition is not allowed';
+  end if;
+
+  if p_new_status = 'ready' then
+    insert into public.delivery_jobs (order_id, status)
+    values (v_order.id, 'waiting')
+    on conflict (order_id) do nothing;
+  elsif p_new_status = 'cancelled' then
+    delete from public.delivery_jobs
+    where order_id = v_order.id
+      and status = 'waiting'
+      and rider_id is null;
+
+    for v_item in
+      select oi.product_id, oi.quantity
+      from public.order_items oi
+      where oi.order_id = v_order.id
+    loop
+      update public.products
+         set stock = stock + v_item.quantity,
+             status = 'active'
+       where id = v_item.product_id;
+    end loop;
+  end if;
+
+  update public.orders
+     set status = p_new_status,
+         updated_at = pg_catalog.now()
+   where id = v_order.id
+  returning * into v_order;
+
+  return v_order;
+end;
+$$;
+
+revoke all on function public.staff_set_order_status(uuid, text)
+  from public, anon;
+grant execute on function public.staff_set_order_status(uuid, text)
+  to authenticated;
+
+
+-- Product image gallery metadata. Image files live in the public product-only
+-- bucket; no customer, identity, or private business documents belong here.
+create table if not exists public.product_images (
+  id uuid primary key default gen_random_uuid(),
+  product_id uuid not null references public.products(id) on delete cascade,
+  storage_path text not null unique,
+  sort_order integer not null default 0 check (sort_order >= 0),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists product_images_product_sort_idx
+  on public.product_images(product_id, sort_order, created_at);
+
+alter table public.product_images enable row level security;
+
+drop policy if exists "product images scoped read" on public.product_images;
+create policy "product images scoped read"
+on public.product_images
+for select
+to authenticated
+using (
+  exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') in ('owner', 'staff')
+        or s.owner_id = (select auth.uid())
+        or (
+          p.status = 'active'
+          and s.status = 'approved'
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') in ('reseller', 'rider')
+        )
+      )
+  )
+);
+
+drop policy if exists "product images owner shop owner insert" on public.product_images;
+create policy "product images owner shop owner insert"
+on public.product_images
+for insert
+to authenticated
+with check (
+  exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and product_images.storage_path like (
+        p.shop_id::text || '/' || (select auth.uid())::text || '/%'
+      )
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+        or (
+          s.owner_id = (select auth.uid())
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+        )
+      )
+  )
+);
+
+drop policy if exists "product images owner shop owner update" on public.product_images;
+create policy "product images owner shop owner update"
+on public.product_images
+for update
+to authenticated
+using (
+  exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and product_images.storage_path like (
+        p.shop_id::text || '/' || (select auth.uid())::text || '/%'
+      )
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+        or (
+          s.owner_id = (select auth.uid())
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+        )
+      )
+  )
+)
+with check (
+  exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and product_images.storage_path like (
+        p.shop_id::text || '/' || (select auth.uid())::text || '/%'
+      )
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+        or (
+          s.owner_id = (select auth.uid())
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+        )
+      )
+  )
+);
+
+drop policy if exists "product images owner shop owner delete" on public.product_images;
+create policy "product images owner shop owner delete"
+on public.product_images
+for delete
+to authenticated
+using (
+  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+  or exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and s.owner_id = (select auth.uid())
+      and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+  )
+);
+
+insert into storage.buckets (
+  id, name, public, file_size_limit, allowed_mime_types
+)
+values (
+  'useme-products',
+  'useme-products',
+  true,
+  5242880,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update
+set public = excluded.public,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "USE ME product image upload" on storage.objects;
+create policy "USE ME product image upload"
+on storage.objects
+for insert
+to authenticated
+with check (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+);
+
+drop policy if exists "USE ME product image update" on storage.objects;
+create policy "USE ME product image update"
+on storage.objects
+for update
+to authenticated
+using (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+)
+with check (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+);
+
+drop policy if exists "USE ME product image delete" on storage.objects;
+create policy "USE ME product image delete"
+on storage.objects
+for delete
+to authenticated
+using (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+);
+
+commit;
+
+  ) then
+    raise exception 'Each order item needs a valid product and positive quantity';
+  end if;
+
+  if (
+    select pg_catalog.count(*)
+    from pg_catalog.jsonb_array_elements(p_items)
+  ) <> (
+    select pg_catalog.count(distinct ((e.value ->> 'product_id')::uuid))
+    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+  ) then
+    raise exception 'Each product may appear only once in an order';
+  end if;
+
+  if not exists (
+    select 1 from public.shops s
+    where s.id = p_shop_id and s.status = 'approved'
+  ) then
+    raise exception 'This shop is not approved for marketplace orders';
+  end if;
+
+  -- Stable lock order avoids deadlocks when orders contain multiple products.
+  for v_item in
+    select e.value
+    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+    order by e.value ->> 'product_id'
+  loop
+    v_product_id := (v_item ->> 'product_id')::uuid;
+    v_quantity := (v_item ->> 'quantity')::integer;
+
+    select p.price_lkr, p.stock
+      into v_price, v_stock
+    from public.products p
+    where p.id = v_product_id
+      and p.shop_id = p_shop_id
+      and p.status = 'active'
+    for update;
+
+    if not found then
+      raise exception 'A selected product is no longer available';
+    end if;
+
+    if v_stock < v_quantity then
+      raise exception 'Insufficient stock for a selected product';
+    end if;
+
+    update public.products
+       set stock = stock - v_quantity,
+           status = case when stock - v_quantity = 0
+                         then 'out_of_stock' else 'active' end
+     where id = v_product_id;
+
+    v_subtotal := v_subtotal + (v_price * v_quantity);
+  end loop;
+
+  v_random_bytes := extensions.gen_random_bytes(4);
+  v_delivery_otp := (
+    10000000 + (
+      (
+        pg_catalog.get_byte(v_random_bytes, 0)::bigint * 16777216
+        + pg_catalog.get_byte(v_random_bytes, 1)::bigint * 65536
+        + pg_catalog.get_byte(v_random_bytes, 2)::bigint * 256
+        + pg_catalog.get_byte(v_random_bytes, 3)::bigint
+      ) % 90000000
+    )
+  )::text;
+
+  insert into public.orders (
+    reseller_id, shop_id, customer_name, customer_phone, delivery_address,
+    notes, status, subtotal_lkr, delivery_fee_lkr, commission_lkr,
+    delivery_otp_hash
+  )
+  values (
+    v_uid, p_shop_id, pg_catalog.btrim(p_customer_name),
+    pg_catalog.btrim(p_customer_phone), pg_catalog.btrim(p_delivery_address),
+    COALESCE(p_notes, ''), 'submitted', v_subtotal,
+    p_delivery_fee_lkr, 0,
+    extensions.crypt(v_delivery_otp, extensions.gen_salt('bf'))
+  )
+  returning * into v_order;
+
+  for v_item in
+    select e.value
+    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+    order by e.value ->> 'product_id'
+  loop
+    v_product_id := (v_item ->> 'product_id')::uuid;
+    v_quantity := (v_item ->> 'quantity')::integer;
+
+    select p.price_lkr into v_price
+    from public.products p
+    where p.id = v_product_id and p.shop_id = p_shop_id;
+
+    insert into public.order_items (order_id, product_id, quantity, unit_price_lkr)
+    values (v_order.id, v_product_id, v_quantity, v_price);
+  end loop;
+
+  return pg_catalog.to_jsonb(v_order) || pg_catalog.jsonb_build_object('delivery_otp', v_delivery_otp);
+end;
+$$;
+
+revoke all on function public.create_reseller_order(uuid, text, text, text, text, numeric, jsonb)
+  from public, anon;
+grant execute on function public.create_reseller_order(uuid, text, text, text, text, numeric, jsonb)
+  to authenticated;
+
+-- Staff advances submitted -> processing -> ready. The ready transition also
+-- creates the rider queue row. Owner may additionally cancel an uncompleted
+-- order; cancellation restores its reserved product stock exactly once.
+create or replace function public.staff_set_order_status(
+  p_order_id uuid,
+  p_new_status text
+)
+returns public.orders
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_role text := auth.jwt() -> 'app_metadata' ->> 'role';
+  v_order public.orders;
+  v_item record;
+begin
+  if v_uid is null
+     or v_role not in ('owner', 'staff')
+     or not exists (
+       select 1 from public.profiles p
+       where p.id = v_uid and p.role = v_role and p.is_active = true
+     )
+  then
+    raise exception 'Only active Owner or Staff accounts can process orders';
+  end if;
+
+  select * into v_order
+  from public.orders o
+  where o.id = p_order_id
+  for update;
+
+  if not found then
+    raise exception 'Order was not found';
+  end if;
+
+  if v_role = 'staff' and not (
+    (v_order.status = 'submitted' and p_new_status = 'processing')
+    or (v_order.status = 'processing' and p_new_status = 'ready')
+  ) then
+    raise exception 'Staff may only advance submitted -> processing -> ready';
+  end if;
+
+  if v_role = 'owner' and not (
+    (v_order.status = 'submitted' and p_new_status in ('processing', 'cancelled'))
+    or (v_order.status = 'processing' and p_new_status in ('ready', 'cancelled'))
+    or (v_order.status = 'ready' and p_new_status = 'cancelled')
+  ) then
+    raise exception 'This Owner order transition is not allowed';
+  end if;
+
+  if p_new_status = 'ready' then
+    insert into public.delivery_jobs (order_id, status)
+    values (v_order.id, 'waiting')
+    on conflict (order_id) do nothing;
+  elsif p_new_status = 'cancelled' then
+    delete from public.delivery_jobs
+    where order_id = v_order.id
+      and status = 'waiting'
+      and rider_id is null;
+
+    for v_item in
+      select oi.product_id, oi.quantity
+      from public.order_items oi
+      where oi.order_id = v_order.id
+    loop
+      update public.products
+         set stock = stock + v_item.quantity,
+             status = 'active'
+       where id = v_item.product_id;
+    end loop;
+  end if;
+
+  update public.orders
+     set status = p_new_status,
+         updated_at = pg_catalog.now()
+   where id = v_order.id
+  returning * into v_order;
+
+  return v_order;
+end;
+$$;
+
+revoke all on function public.staff_set_order_status(uuid, text)
+  from public, anon;
+grant execute on function public.staff_set_order_status(uuid, text)
+  to authenticated;
+
+
+-- Product image gallery metadata. Image files live in the public product-only
+-- bucket; no customer, identity, or private business documents belong here.
+create table if not exists public.product_images (
+  id uuid primary key default gen_random_uuid(),
+  product_id uuid not null references public.products(id) on delete cascade,
+  storage_path text not null unique,
+  sort_order integer not null default 0 check (sort_order >= 0),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists product_images_product_sort_idx
+  on public.product_images(product_id, sort_order, created_at);
+
+alter table public.product_images enable row level security;
+
+drop policy if exists "product images scoped read" on public.product_images;
+create policy "product images scoped read"
+on public.product_images
+for select
+to authenticated
+using (
+  exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') in ('owner', 'staff')
+        or s.owner_id = (select auth.uid())
+        or (
+          p.status = 'active'
+          and s.status = 'approved'
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') in ('reseller', 'rider')
+        )
+      )
+  )
+);
+
+drop policy if exists "product images owner shop owner insert" on public.product_images;
+create policy "product images owner shop owner insert"
+on public.product_images
+for insert
+to authenticated
+with check (
+  exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and product_images.storage_path like (
+        p.shop_id::text || '/' || (select auth.uid())::text || '/%'
+      )
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+        or (
+          s.owner_id = (select auth.uid())
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+        )
+      )
+  )
+);
+
+drop policy if exists "product images owner shop owner update" on public.product_images;
+create policy "product images owner shop owner update"
+on public.product_images
+for update
+to authenticated
+using (
+  exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and product_images.storage_path like (
+        p.shop_id::text || '/' || (select auth.uid())::text || '/%'
+      )
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+        or (
+          s.owner_id = (select auth.uid())
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+        )
+      )
+  )
+)
+with check (
+  exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and product_images.storage_path like (
+        p.shop_id::text || '/' || (select auth.uid())::text || '/%'
+      )
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+        or (
+          s.owner_id = (select auth.uid())
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+        )
+      )
+  )
+);
+
+drop policy if exists "product images owner shop owner delete" on public.product_images;
+create policy "product images owner shop owner delete"
+on public.product_images
+for delete
+to authenticated
+using (
+  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+  or exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and s.owner_id = (select auth.uid())
+      and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+  )
+);
+
+insert into storage.buckets (
+  id, name, public, file_size_limit, allowed_mime_types
+)
+values (
+  'useme-products',
+  'useme-products',
+  true,
+  5242880,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update
+set public = excluded.public,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "USE ME product image upload" on storage.objects;
+create policy "USE ME product image upload"
+on storage.objects
+for insert
+to authenticated
+with check (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+);
+
+drop policy if exists "USE ME product image update" on storage.objects;
+create policy "USE ME product image update"
+on storage.objects
+for update
+to authenticated
+using (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+)
+with check (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+);
+
+drop policy if exists "USE ME product image delete" on storage.objects;
+create policy "USE ME product image delete"
+on storage.objects
+for delete
+to authenticated
+using (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+);
+
+commit;
+
+  ) then
     raise exception 'Each order item needs a valid product and positive quantity';
   end if;
 
