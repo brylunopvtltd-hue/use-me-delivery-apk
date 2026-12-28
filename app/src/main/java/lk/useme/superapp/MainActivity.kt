@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -79,9 +80,38 @@ private fun UseMeApp() {
     } else {
         val user = signedInUser!!
         if (user.role == "owner") {
-            OwnerDashboard(user = user, onSignOut = { signedInUser = null })
+            OwnerWorkspace(user = user, onSignOut = { signedInUser = null })
         } else {
             RolePortalDashboard(user = user, onSignOut = { signedInUser = null })
+        }
+    }
+}
+
+@Composable
+private fun OwnerWorkspace(user: SignedInUser, onSignOut: () -> Unit) {
+    var selectedPortal by remember { mutableStateOf<String?>(null) }
+    if (selectedPortal == null) {
+        OwnerDashboard(
+            user = user,
+            onSignOut = onSignOut,
+            onOpenPortal = { selectedPortal = it }
+        )
+    } else {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { selectedPortal = null }) { Text("← Owner workspace") }
+                TextButton(onClick = onSignOut) { Text("Sign out") }
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                RolePortalDashboard(
+                    user = user.copy(role = selectedPortal!!),
+                    onSignOut = onSignOut
+                )
+            }
         }
     }
 }
@@ -235,7 +265,7 @@ private fun SignInScreen(onSignedIn: (SignedInUser) -> Unit) {
 }
 
 @Composable
-private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit) {
+private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit, onOpenPortal: (String) -> Unit) {
     var overview by remember { mutableStateOf<OwnerOverview?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -354,6 +384,8 @@ private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit) {
                 )
             }
         }
+
+        OwnerPortalShortcuts(onOpenPortal = onOpenPortal)
 
         OwnerTeamSection(user = user)
 
@@ -562,6 +594,29 @@ private fun TeamMemberCard(
                     if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Text(if (member.isActive) "Save role & access" else "Approve account")
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun OwnerPortalShortcuts(onOpenPortal: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("All role workspaces", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(
+            "Owner can open and operate each team workflow without signing out.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        listOf(
+            "Shop Owner workspace" to "shop_owner",
+            "Reseller workspace" to "reseller",
+            "Staff workspace" to "staff",
+            "Rider workspace" to "rider"
+        ).forEach { (label, role) ->
+            Button(onClick = { onOpenPortal(role) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Open $label")
             }
         }
     }
