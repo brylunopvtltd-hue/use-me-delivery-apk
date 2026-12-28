@@ -31,6 +31,23 @@ data class WorkflowOrder(
     val deliveryOtp: String = ""
 )
 
+data class ResellerOrderRecord(
+    val id: String,
+    val orderCode: String,
+    val status: String,
+    val subtotalLkr: String,
+    val deliveryFeeLkr: String,
+    val commissionLkr: String,
+    val createdAt: String
+)
+
+data class CommissionRecord(
+    val id: String,
+    val orderCode: String,
+    val amountLkr: String,
+    val status: String
+)
+
 data class RiderDelivery(
     val id: String,
     val orderId: String,
@@ -121,6 +138,45 @@ object RoleWorkflowRepository {
             deliveryOtp = response.optString("delivery_otp")
         )
     }
+
+    suspend fun loadResellerOrders(userId: String, token: String): List<ResellerOrderRecord> =
+        withContext(Dispatchers.IO) {
+            val rows = request(
+                "GET",
+                "orders?select=id,order_code,status,subtotal_lkr,delivery_fee_lkr,commission_lkr,created_at&reseller_id=eq.$userId&order=created_at.desc&limit=100",
+                token
+            ) as JSONArray
+            (0 until rows.length()).map { index ->
+                val row = rows.getJSONObject(index)
+                ResellerOrderRecord(
+                    id = row.optString("id"),
+                    orderCode = row.optString("order_code"),
+                    status = row.optString("status"),
+                    subtotalLkr = row.optString("subtotal_lkr"),
+                    deliveryFeeLkr = row.optString("delivery_fee_lkr"),
+                    commissionLkr = row.optString("commission_lkr"),
+                    createdAt = row.optString("created_at")
+                )
+            }
+        }
+
+    suspend fun loadCommissions(userId: String, token: String): List<CommissionRecord> =
+        withContext(Dispatchers.IO) {
+            val rows = request(
+                "GET",
+                "commission_ledger?select=id,amount_lkr,status,orders(order_code)&reseller_id=eq.$userId&order=created_at.desc&limit=100",
+                token
+            ) as JSONArray
+            (0 until rows.length()).map { index ->
+                val row = rows.getJSONObject(index)
+                CommissionRecord(
+                    id = row.optString("id"),
+                    orderCode = row.optJSONObject("orders")?.optString("order_code").orEmpty(),
+                    amountLkr = row.optString("amount_lkr"),
+                    status = row.optString("status")
+                )
+            }
+        }
 
     suspend fun loadStaffOrders(token: String): List<WorkflowOrder> = withContext(Dispatchers.IO) {
         val rows = request(
