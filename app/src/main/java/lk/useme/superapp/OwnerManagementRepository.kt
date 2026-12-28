@@ -16,6 +16,15 @@ data class ManagedShop(
     val status: String
 )
 
+data class ManagedProduct(
+    val id: String,
+    val name: String,
+    val shopName: String,
+    val priceLkr: String,
+    val stock: Int,
+    val status: String
+)
+
 data class ManagedOrder(
     val id: String,
     val orderCode: String,
@@ -58,6 +67,49 @@ object OwnerManagementRepository {
             request(
                 "PATCH",
                 "shops?id=eq.$shopId",
+                token,
+                JSONObject().put("status", status)
+            )
+        }
+
+    suspend fun loadProducts(token: String): List<ManagedProduct> = withContext(Dispatchers.IO) {
+        val rows = request(
+            "GET",
+            "products?select=id,name,price_lkr,stock,status,shops(name)&order=created_at.desc&limit=200",
+            token
+        ) as JSONArray
+        (0 until rows.length()).map { index ->
+            val row = rows.getJSONObject(index)
+            ManagedProduct(
+                id = row.optString("id"),
+                name = row.optString("name"),
+                shopName = row.optJSONObject("shops")?.optString("name").orEmpty(),
+                priceLkr = row.optString("price_lkr"),
+                stock = row.optInt("stock"),
+                status = row.optString("status")
+            )
+        }
+    }
+
+    suspend fun setProductStock(product: ManagedProduct, stock: Int, token: String) =
+        withContext(Dispatchers.IO) {
+            require(stock >= 0) { "Stock cannot be negative." }
+            request(
+                "PATCH",
+                "products?id=eq.${product.id}",
+                token,
+                JSONObject()
+                    .put("stock", stock)
+                    .put("status", if (stock == 0) "out_of_stock" else "active")
+            )
+        }
+
+    suspend fun setProductStatus(productId: String, status: String, token: String) =
+        withContext(Dispatchers.IO) {
+            require(status in setOf("active", "archived", "draft"))
+            request(
+                "PATCH",
+                "products?id=eq.$productId",
                 token,
                 JSONObject().put("status", status)
             )
