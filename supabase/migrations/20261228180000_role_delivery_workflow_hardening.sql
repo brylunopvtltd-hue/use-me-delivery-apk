@@ -187,6 +187,22 @@ with check (
   (select auth.jwt() -> 'app_metadata' ->> 'role') in ('owner', 'staff')
 );
 
+-- Business order state changes must go through the atomic SECURITY DEFINER
+-- RPCs. Prevent direct REST inserts/updates/deletes from bypassing stock,
+-- delivery-job, and customer-OTP invariants.
+drop policy if exists "operations update orders" on public.orders;
+drop policy if exists "owner create order" on public.orders;
+drop policy if exists "reseller create order" on public.orders;
+drop policy if exists "order items reseller insert" on public.order_items;
+drop policy if exists "owner insert order items" on public.order_items;
+drop policy if exists "owner create delivery jobs" on public.delivery_jobs;
+drop policy if exists "owner staff manage delivery jobs" on public.delivery_jobs;
+
+revoke insert, update, delete on public.orders from authenticated;
+revoke insert, update, delete on public.order_items from authenticated;
+revoke insert, update, delete on public.delivery_jobs from authenticated;
+revoke insert, update, delete on public.activity_logs from authenticated;
+
 -- Owner approval is the only path that can assign a trusted team role.
 create or replace function public.useme_approve_profile(
   p_user_id uuid,
