@@ -1,5 +1,8 @@
 package lk.useme.superapp
 
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
+
 import coil.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
 
@@ -58,6 +61,7 @@ fun ResellerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
     var notes by remember { mutableStateOf("") }
     var deliveryFee by remember { mutableStateOf("0") }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     LaunchedEffect(user.accessToken, refresh) {
         loading = true
@@ -115,6 +119,27 @@ fun ResellerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                     }
                     Text("LKR ${product.priceLkr}  •  Available: ${product.stock}")
                     if (product.description.isNotBlank()) Text(product.description, style = MaterialTheme.typography.bodySmall)
+                    TextButton(
+                        onClick = {
+                            val shareText = buildString {
+                                append(product.name)
+                                append("\\nShop: ")
+                                append(product.shopName)
+                                append("\\nPrice: LKR ")
+                                append(product.priceLkr)
+                                if (product.description.isNotBlank()) {
+                                    append("\\n")
+                                    append(product.description)
+                                }
+                                append("\\nAvailable through USE ME")
+                            }
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share product"))
+                        }
+                    ) { Text("Share product") }
                     Button(
                         onClick = {
                             error = null
