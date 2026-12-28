@@ -83,6 +83,24 @@ using (
 -- Riders may read only orders linked to an unassigned waiting job or
 -- to a job already assigned to them. This enables the job card without
 -- exposing other riders' customer details.
+-- Avoid an RLS recursion cycle: rider job visibility is based only on the
+-- job row. The orders policy below separately limits customer details to
+-- waiting jobs or jobs assigned to the current rider.
+drop policy if exists "delivery jobs scoped" on public.delivery_jobs;
+create policy "delivery jobs scoped"
+on public.delivery_jobs
+for select
+to authenticated
+using (
+  (select auth.jwt() -> 'app_metadata' ->> 'role') in ('owner', 'staff')
+  or rider_id = (select auth.uid())
+  or (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'rider'
+    and rider_id is null
+    and status = 'waiting'
+  )
+);
+
 drop policy if exists "orders read scoped" on public.orders;
 create policy "orders read scoped"
 on public.orders
