@@ -900,6 +900,8 @@ create index if not exists activity_logs_created_at_idx
   on public.activity_logs(created_at desc);
 create index if not exists activity_logs_entity_idx
   on public.activity_logs(entity_type, entity_id, created_at desc);
+create index if not exists activity_logs_actor_idx
+  on public.activity_logs(actor_id, created_at desc);
 
 create or replace function public.useme_log_activity()
 returns trigger
@@ -980,6 +982,11 @@ for each row execute function public.useme_log_activity();
 drop trigger if exists useme_audit_commission_ledger on public.commission_ledger;
 create trigger useme_audit_commission_ledger
 after insert or update or delete on public.commission_ledger
+for each row execute function public.useme_log_activity();
+
+drop trigger if exists useme_audit_product_images on public.product_images;
+create trigger useme_audit_product_images
+after insert or update or delete on public.product_images
 for each row execute function public.useme_log_activity();
 
 commit;
