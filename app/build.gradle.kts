@@ -1,3 +1,8 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
 val supabaseUrl = providers.gradleProperty("supabaseUrl")
     .orElse(providers.environmentVariable("USEME_SUPABASE_URL"))
     .orElse("https://uejnjznuzkwlmmqqvkma.supabase.co")
@@ -9,11 +14,6 @@ val supabasePublishableKey = providers.gradleProperty("supabasePublishableKey")
 
 fun String.asBuildConfigLiteral(): String =
     "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-
-plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.plugin.compose")
-}
 
 android {
     namespace = "lk.useme.superapp"
