@@ -26,7 +26,7 @@ is a review artifact only. It has **not** been applied to any Supabase project.
 - Let Owner cancel an uncompleted order and restore its reserved stock.
 - Permit Owner order creation, order-item creation, and Owner/Staff delivery-job creation.
 - Connect native Reseller, Staff, and Rider screens to the corresponding secure RPC workflows.
-- Add a product image gallery table and a public product-only image bucket with owner/shop-owner path-scoped upload, update, and delete rules. Android gallery upload UI remains to be connected.
+- Add a product image gallery table and a public product-only image bucket with owner/shop-owner path-scoped upload, update, and delete rules; connect the Android gallery picker and upload UI.
 
 ## Required database tests before any production application
 
