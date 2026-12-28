@@ -1,0 +1,28 @@
+name: Supabase migration static validation
+
+on:
+  push:
+    branches:
+      - "completion/**"
+  pull_request:
+    branches:
+      - "android/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-sql:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PostgreSQL parser
+        run: python -m pip install --disable-pip-version-check pglast
+      - name: Parse migrations and verify security invariants
+        run: python scripts/validate_supabase_migrations.py
