@@ -178,7 +178,7 @@ begin
     end if;
   end;
 end
-$;
+$$;
 
 -- Reseller creates first order; stock is reserved and the plaintext OTP is returned.
 select
