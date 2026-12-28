@@ -150,7 +150,7 @@ private fun OwnerWorkspace(user: SignedInUser, onSignOut: () -> Unit) {
     if (showOwnerFinance) {
         OwnerFinanceScreen(user = user, onBack = { showOwnerFinance = false })
     } else if (showCommissionSettings) {
-        CommissionSettingsScreen(onBack = { showCommissionSettings = false })
+        CommissionSettingsScreen(user = user, onBack = { showCommissionSettings = false })
     } else if (selectedPortal == null) {
         OwnerDashboard(
             user = user,
