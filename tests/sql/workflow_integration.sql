@@ -386,4 +386,6 @@ begin
 end
 $$;
 
+\\ir commission_settlement_integration.sql
+
 select 'SUPABASE_WORKFLOW_INTEGRATION_OK' as result;
