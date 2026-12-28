@@ -14,7 +14,9 @@ Legacy project `woytuayeuyfvucttvosw` remains a protected archive and is not cha
 4. The products SELECT policy requires `shops.status = 'approved'` and `shops.status = 'active'` simultaneously. The shops status constraint permits only pending/approved/suspended, so the active comparison is invalid.
 5. Riders currently have a broad UPDATE policy on delivery_jobs. A rider can potentially update a job that is assigned to another rider.
 6. Orders and order_items currently have reseller-only INSERT policies. Owner INSERT access is missing. delivery_jobs has no INSERT policy in the inspected policy set.
-7. Current candidate project contains one profile row and zero business records in the inspected tables. Confirm the profile's owner role and Auth account before any trigger or policy changes.
+7. Schema verification confirms `shops.status` is constrained to `pending`, `approved`, or `suspended`; `products.status` is constrained to `draft`, `active`, `out_of_stock`, or `archived`; `delivery_jobs.status` is constrained to `waiting`, `accepted`, `picked_up`, or `delivered`; and `orders.status` is constrained to `submitted`, `processing`, `ready`, `assigned`, `picked_up`, `delivered`, or `cancelled`. The proposed rider claim transition `waiting -> accepted` and `ready -> assigned` matches these constraints.
+8. `delivery_jobs.order_id` is unique and references `orders(id)`; `rider_id` references `profiles(id)`. The proposed claim RPC can therefore use one atomic update path for a single job per order.
+9. Current candidate project contains one profile row and zero business records in the inspected tables. Confirm the profile's owner role and Auth account before any trigger or policy changes.
 
 ## Proposed policy corrections (review before execution)
 
@@ -64,6 +66,16 @@ with check (
 -- PostgreSQL trigger execution does not require callers to have EXECUTE
 -- permission; this closes the exposed PostgREST RPC surface.
 revoke execute on function public.useme_handle_new_auth_user() from public, anon, authenticated;
+
+-- Owner must be able to create delivery jobs for Owner-operated workflows.
+drop policy if exists "owner create delivery jobs" on public.delivery_jobs;
+create policy "owner create delivery jobs"
+on public.delivery_jobs
+for insert
+to authenticated
+with check (
+  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+);
 
 -- Owner must also be able to add order line items.
 drop policy if exists "owner insert order items" on public.order_items;
@@ -169,7 +181,7 @@ grant execute on function public.claim_delivery_job(uuid) to authenticated;
 - Anonymous user cannot read or mutate business records.
 - Each role can read only its own permitted rows.
 - A user cannot change their own role through signup metadata, profile updates, or client API calls.
-- Owner can perform every Shop Owner, Reseller, Staff, and Rider workflow while audit records retain the real Owner actor.
+- Owner can perform every Shop Owner, Reseller, Staff, and Rider workflow, including creating delivery jobs, while audit records retain the real Owner actor.
 - Shop Owner can manage only their own shop/products/orders.
 - Reseller can see active products from approved shops and create only their own orders.
 - Staff can process only permitted orders and cannot change role/finance audit data.
