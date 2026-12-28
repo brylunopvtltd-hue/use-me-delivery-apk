@@ -37,7 +37,9 @@ data class FinanceSettlementBatch(
     val weekStart: String,
     val weekEnd: String,
     val status: String,
-    val createdAt: String
+    val createdAt: String,
+    val payoutMethod: String,
+    val payoutReference: String
 )
 
 data class OwnerFinanceData(
@@ -108,7 +110,7 @@ object OwnerFinanceRepository {
             token
         ) as JSONArray
         val batches = request(
-            "settlement_batches?select=id,batch_week_start,batch_week_end,status,created_at&order=created_at.desc&limit=30",
+            "settlement_batches?select=id,batch_week_start,batch_week_end,status,created_at,payout_method,payout_reference&order=created_at.desc&limit=30",
             token
         ) as JSONArray
 
@@ -138,7 +140,9 @@ object OwnerFinanceRepository {
                     amountLkr = row.optString("amount_lkr"),
                     entryType = row.optString("entry_type"),
                     status = row.optString("status"),
-                    createdAt = row.optString("created_at")
+                    createdAt = row.optString("created_at"),
+                    payoutMethod = row.optString("payout_method"),
+                    payoutReference = row.optString("payout_reference")
                 )
             },
             batches = (0 until batches.length()).map { i ->
@@ -153,6 +157,56 @@ object OwnerFinanceRepository {
             }
         )
     }
+
+    suspend fun approveSettlementBatch(token: String, batchId: String): JSONObject =
+        callRpc(token, "useme_approve_weekly_settlement", JSONObject().put("p_batch_id", batchId))
+
+    suspend fun recordSettlementPaid(
+        token: String,
+        batchId: String,
+        method: String,
+        reference: String,
+        note: String
+    ): JSONObject = callRpc(
+        token,
+        "useme_record_weekly_settlement_paid",
+        JSONObject()
+            .put("p_batch_id", batchId)
+            .put("p_payout_method", method)
+            .put("p_payout_reference", reference)
+            .put("p_payout_note", note)
+    )
+
+    private suspend fun callRpc(token: String, function: String, payload: JSONObject): JSONObject =
+        withContext(Dispatchers.IO) {
+            val connection = (URL("$baseUrl/rest/v1/rpc/$function").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 15_000
+                readTimeout = 15_000
+                setRequestProperty("apikey", publishableKey)
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+            }
+            try {
+                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (status !in 200..299) {
+                    val detail = runCatching {
+                        val json = JSONObject(response)
+                        json.optString("message").ifBlank { json.optString("details") }
+                            .ifBlank { json.optString("hint") }.ifBlank { json.optString("code") }
+                    }.getOrDefault("")
+                    throw IllegalStateException(detail.ifBlank { "Settlement action failed (HTTP $status)." })
+                }
+                JSONObject(response)
+            } finally {
+                connection.disconnect()
+            }
+        }
 
     private fun request(path: String, token: String): Any {
         val connection = (URL("$baseUrl/rest/v1/$path").openConnection() as HttpURLConnection).apply {
