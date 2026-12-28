@@ -388,6 +388,7 @@ private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit, onOpenPort
         OwnerPortalShortcuts(onOpenPortal = onOpenPortal)
 
         OwnerTeamSection(user = user)
+        OwnerOperationsSection(user = user)
 
         Text(
             "Next modules: Orders • Shops • Products • People & Permissions • Finance • Delivery • Reports",
@@ -617,6 +618,189 @@ private fun OwnerPortalShortcuts(onOpenPortal: (String) -> Unit) {
         ).forEach { (label, role) ->
             Button(onClick = { onOpenPortal(role) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Open $label")
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun OwnerOperationsSection(user: SignedInUser) {
+    var shops by remember { mutableStateOf<List<ManagedShop>>(emptyList()) }
+    var orders by remember { mutableStateOf<List<ManagedOrder>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var busyId by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(user.accessToken, refresh) {
+        loading = true
+        error = null
+        try {
+            shops = OwnerManagementRepository.loadShops(user.accessToken)
+            orders = OwnerManagementRepository.loadOrders(user.accessToken)
+        } catch (e: Exception) {
+            error = e.message ?: "Unable to load Owner operations."
+        } finally {
+            loading = false
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Shops & orders", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            TextButton(onClick = { refresh += 1 }, enabled = !loading) { Text("Refresh") }
+        }
+        if (loading) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp))
+                Text("  Loading all shops and orders…")
+            }
+        }
+        error?.let { message ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Text(message, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+        notice?.let { message ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Text(message, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+
+        Text("Shop approvals (${shops.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        if (!loading && error == null && shops.isEmpty()) {
+            Text("No shops have been registered yet.")
+        }
+        shops.forEach { shop ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(shop.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Shop Owner: " + shop.ownerName)
+                    if (shop.phone.isNotBlank()) Text(shop.phone)
+                    if (shop.address.isNotBlank()) Text(shop.address, style = MaterialTheme.typography.bodySmall)
+                    Text("Status: " + shop.status.uppercase(), color = MaterialTheme.colorScheme.primary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (shop.status != "approved") {
+                            TextButton(
+                                onClick = {
+                                    busyId = shop.id
+                                    error = null
+                                    scope.launch {
+                                        try {
+                                            OwnerManagementRepository.setShopStatus(shop.id, "approved", user.accessToken)
+                                            notice = shop.name + " approved."
+                                            refresh += 1
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "Could not approve this shop."
+                                        } finally { busyId = null }
+                                    }
+                                },
+                                enabled = busyId == null
+                            ) { Text(if (shop.status == "suspended") "Reactivate" else "Approve") }
+                        }
+                        if (shop.status == "approved") {
+                            TextButton(
+                                onClick = {
+                                    busyId = shop.id
+                                    error = null
+                                    scope.launch {
+                                        try {
+                                            OwnerManagementRepository.setShopStatus(shop.id, "suspended", user.accessToken)
+                                            notice = shop.name + " suspended."
+                                            refresh += 1
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "Could not suspend this shop."
+                                        } finally { busyId = null }
+                                    }
+                                },
+                                enabled = busyId == null
+                            ) { Text("Suspend") }
+                        }
+                    }
+                }
+            }
+        }
+
+        Text("Order control (${orders.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        if (!loading && error == null && orders.isEmpty()) {
+            Text("No marketplace orders are available.")
+        }
+        orders.forEach { order ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(order.orderCode, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(order.shopName.ifBlank { "Shop" })
+                    Text(order.customerName + " • " + order.customerPhone)
+                    Text(order.deliveryAddress, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Products LKR ${order.subtotalLkr} • Delivery LKR ${order.deliveryFeeLkr} • Commission LKR ${order.commissionLkr}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text("Status: " + order.status.uppercase(), color = MaterialTheme.colorScheme.primary)
+                    val next = when (order.status) {
+                        "submitted" -> "processing"
+                        "processing" -> "ready"
+                        "ready" -> "cancelled"
+                        else -> null
+                    }
+                    if (next != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    busyId = order.id
+                                    error = null
+                                    scope.launch {
+                                        try {
+                                            OwnerManagementRepository.setOrderStatus(order.id, next, user.accessToken)
+                                            notice = order.orderCode + " moved to " + next.uppercase() + "."
+                                            refresh += 1
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "Could not update this order."
+                                        } finally { busyId = null }
+                                    }
+                                },
+                                enabled = busyId == null,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (busyId == order.id) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                else Text(if (next == "cancelled") "Cancel order" else if (next == "ready") "Mark ready" else "Start processing")
+                            }
+                            if (order.status != "ready") {
+                                TextButton(
+                                    onClick = {
+                                        busyId = order.id
+                                        error = null
+                                        scope.launch {
+                                            try {
+                                                OwnerManagementRepository.setOrderStatus(order.id, "cancelled", user.accessToken)
+                                                notice = order.orderCode + " cancelled and stock restored."
+                                                refresh += 1
+                                            } catch (e: Exception) {
+                                                error = e.message ?: "Could not cancel this order."
+                                            } finally { busyId = null }
+                                        }
+                                    },
+                                    enabled = busyId == null
+                                ) { Text("Cancel") }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
