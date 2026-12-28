@@ -119,7 +119,7 @@ fun CommissionSettingsScreen(user: SignedInUser, onBack: () -> Unit) {
                 val valid = thirdPartyReseller.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true &&
                     platformFee.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true &&
                     ownShopReseller.toBigDecimalOrNull()?.let { it in BigDecimal.ZERO..BigDecimal(100) } == true &&
-                    thirdTotal <= BigDecimal(100) &&
+                    thirdPartyTotal <= BigDecimal(100) &&
                     reviewDays.toIntOrNull()?.let { it in 0..60 } == true &&
                     changeReason.isNotBlank()
                 Button(
