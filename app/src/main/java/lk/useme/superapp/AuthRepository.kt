@@ -22,6 +22,21 @@ object AuthRepository {
     private val publishableKey: String
         get() = BuildConfig.SUPABASE_PUBLISHABLE_KEY
 
+    suspend fun sendPasswordReset(email: String) = withContext(Dispatchers.IO) {
+        require(email.trim().contains("@")) { "Enter your account email address first." }
+        require(baseUrl.startsWith("https://")) {
+            "Secure HTTPS backend URL is not configured."
+        }
+        check(publishableKey.isNotBlank()) {
+            "The app's public Supabase key is not configured yet."
+        }
+        request(
+            method = "POST",
+            path = "/auth/v1/recover",
+            body = JSONObject().put("email", email.trim())
+        )
+    }
+
     suspend fun signIn(email: String, password: String): SignedInUser =
         withContext(Dispatchers.IO) {
             require(baseUrl.startsWith("https://")) {
