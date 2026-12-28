@@ -376,23 +376,29 @@ private object ShopOwnerRepository {
         token: String
     ) = withContext(Dispatchers.IO) {
         require(uris.size <= 6) { "Choose up to 6 product photos at a time." }
-        uris.forEachIndexed { index, uri ->
-            val mime = resolver.getType(uri)
-            val extension = when (mime) {
-                "image/jpeg" -> "jpg"
-                "image/png" -> "png"
-                "image/webp" -> "webp"
-                else -> throw IllegalArgumentException("Choose JPG, PNG, or WebP product photos only.")
-            }
-            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw IllegalStateException("Could not read a selected product photo.")
-            require(bytes.isNotEmpty() && bytes.size <= 5 * 1024 * 1024) {
-                "Each product photo must be smaller than 5 MB."
-            }
-            val path = "$shopId/$userId/" + java.util.UUID.randomUUID().toString() + ".$extension"
-            uploadStorageObject(path, mime!!, bytes, token)
-            val publicUrl = baseUrl + "/storage/v1/object/public/useme-products/" + path
-            try {
+        val uploadedPaths = mutableListOf<String>()
+        val insertedPaths = mutableListOf<String>()
+        var firstPublicUrl: String? = null
+        try {
+            uris.forEachIndexed { index, uri ->
+                val mime = resolver.getType(uri)
+                val extension = when (mime) {
+                    "image/jpeg" -> "jpg"
+                    "image/png" -> "png"
+                    "image/webp" -> "webp"
+                    else -> throw IllegalArgumentException("Choose JPG, PNG, or WebP product photos only.")
+                }
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Could not read a selected product photo.")
+                require(bytes.isNotEmpty() && bytes.size <= 5 * 1024 * 1024) {
+                    "Each product photo must be smaller than 5 MB."
+                }
+                val path = "$shopId/$userId/" + java.util.UUID.randomUUID().toString() + ".$extension"
+                uploadStorageObject(path, mime!!, bytes, token)
+                uploadedPaths += path
+                if (index == 0) {
+                    firstPublicUrl = baseUrl + "/storage/v1/object/public/useme-products/" + path
+                }
                 request(
                     "POST",
                     "product_images",
@@ -402,21 +408,22 @@ private object ShopOwnerRepository {
                         .put("storage_path", path)
                         .put("sort_order", index)
                 )
-                if (index == 0) {
-                    request(
-                        "PATCH",
-                        "products?id=eq.$productId",
-                        token,
-                        JSONObject().put("image_url", publicUrl)
-                    )
-                }
-            } catch (error: Exception) {
-                runCatching {
-                    request("DELETE", "product_images?storage_path=eq.$path", token)
-                }
-                deleteStorageObject(path, token)
-                throw error
+                insertedPaths += path
             }
+            firstPublicUrl?.let { publicUrl ->
+                request(
+                    "PATCH",
+                    "products?id=eq.$productId",
+                    token,
+                    JSONObject().put("image_url", publicUrl)
+                )
+            }
+        } catch (error: Exception) {
+            insertedPaths.forEach { path ->
+                runCatching { request("DELETE", "product_images?storage_path=eq.$path", token) }
+            }
+            uploadedPaths.forEach { path -> deleteStorageObject(path, token) }
+            throw error
         }
     }
 
