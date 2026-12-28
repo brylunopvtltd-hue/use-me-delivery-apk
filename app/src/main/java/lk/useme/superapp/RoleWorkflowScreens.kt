@@ -194,7 +194,7 @@ fun ResellerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                                         deliveryAddress = ""
                                         notes = ""
                                         deliveryFee = "0"
-                                        notice = "Order ${created.orderCode} submitted successfully."
+                                        notice = "Order ${created.orderCode} submitted. Customer delivery OTP: ${created.deliveryOtp}. Share this code with the customer; the Rider must enter it at handover."
                                         refresh += 1
                                     } catch (e: Exception) {
                                         error = e.message ?: "The order could not be submitted."
@@ -308,6 +308,7 @@ fun RiderPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
     var busyJobId by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var otpInputs by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
@@ -347,6 +348,19 @@ fun RiderPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                     Text(delivery.customerPhone)
                     Text(delivery.deliveryAddress, style = MaterialTheme.typography.bodySmall)
                     Text("Delivery status: " + delivery.status.replace("_", " ").uppercase(), color = MaterialTheme.colorScheme.primary)
+                    if (delivery.status == "picked_up") {
+                        OutlinedTextField(
+                            value = otpInputs[delivery.id].orEmpty(),
+                            onValueChange = { value ->
+                                otpInputs = otpInputs + (delivery.id to value.filter { it.isDigit() }.take(8))
+                            },
+                            label = { Text("8-digit customer delivery OTP") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            enabled = busyJobId == null
+                        )
+                    }
                     val next = when (delivery.status) {
                         "waiting" -> "claim"
                         "accepted" -> "picked_up"
@@ -365,7 +379,12 @@ fun RiderPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                                             RoleWorkflowRepository.claimDelivery(delivery.id, user.accessToken)
                                             notice = "${delivery.orderCode} accepted by your account."
                                         } else {
-                                            RoleWorkflowRepository.updateDelivery(delivery.id, next, user.accessToken)
+
+                                            RoleWorkflowRepository.updateDelivery(
+                                                delivery.id, next, user.accessToken,
+                                                if (next == "delivered") otpInputs[delivery.id] else null
+                                            )
+                                            if (next == "delivered") otpInputs = otpInputs - delivery.id
                                             notice = "${delivery.orderCode} updated to ${next.uppercase()}."
                                         }
                                         refresh += 1
@@ -376,7 +395,7 @@ fun RiderPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                                     }
                                 }
                             },
-                            enabled = busyJobId == null,
+                            enabled = busyJobId == null && (next != "delivered" || otpInputs[delivery.id]?.length == 8),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (busyJobId == delivery.id) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -393,7 +412,7 @@ fun RiderPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
             }
         }
         notice?.let { PortalNotice(it) }
-        Text("Delivery OTP and photo proof are not enabled yet; they require a reviewed database/storage design before use.", style = MaterialTheme.typography.bodySmall)
+        Text("Delivery completion is protected by a customer OTP. Photo proof is not enabled yet and needs a separate reviewed storage workflow.", style = MaterialTheme.typography.bodySmall)
     }
 }
 
