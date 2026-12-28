@@ -145,11 +145,15 @@ private fun UseMeApp() {
 @Composable
 private fun OwnerWorkspace(user: SignedInUser, onSignOut: () -> Unit) {
     var selectedPortal by remember { mutableStateOf<String?>(null) }
-    if (selectedPortal == null) {
+    var showCommissionSettings by remember { mutableStateOf(false) }
+    if (showCommissionSettings) {
+        CommissionSettingsScreen(onBack = { showCommissionSettings = false })
+    } else if (selectedPortal == null) {
         OwnerDashboard(
             user = user,
             onSignOut = onSignOut,
-            onOpenPortal = { selectedPortal = it }
+            onOpenPortal = { selectedPortal = it },
+            onOpenCommissionSettings = { showCommissionSettings = true }
         )
     } else {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -425,7 +429,7 @@ private fun TeamSignupScreen(
 }
 
 @Composable
-private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit, onOpenPortal: (String) -> Unit) {
+private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit, onOpenPortal: (String) -> Unit, onOpenCommissionSettings: () -> Unit) {
     var overview by remember { mutableStateOf<OwnerOverview?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -546,6 +550,22 @@ private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit, onOpenPort
         }
 
         OwnerPortalShortcuts(onOpenPortal = onOpenPortal)
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Text("Commission & settlements", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Review the draft commission rates and weekly settlement rules.", style = MaterialTheme.typography.bodySmall)
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(onClick = onOpenCommissionSettings, modifier = Modifier.fillMaxWidth()) {
+                    Text("Open draft configuration")
+                }
+            }
+        }
 
         OwnerTeamSection(user = user)
         OwnerOperationsSection(user = user)
