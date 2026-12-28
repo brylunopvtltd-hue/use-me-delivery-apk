@@ -685,14 +685,21 @@ on public.product_images
 for insert
 to authenticated
 with check (
-  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
-  or exists (
+  exists (
     select 1
     from public.products p
     join public.shops s on s.id = p.shop_id
     where p.id = product_images.product_id
-      and s.owner_id = (select auth.uid())
-      and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and product_images.storage_path like (
+        p.shop_id::text || '/' || (select auth.uid())::text || '/%'
+      )
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+        or (
+          s.owner_id = (select auth.uid())
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+        )
+      )
   )
 );
 
@@ -702,25 +709,39 @@ on public.product_images
 for update
 to authenticated
 using (
-  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
-  or exists (
+  exists (
     select 1
     from public.products p
     join public.shops s on s.id = p.shop_id
     where p.id = product_images.product_id
-      and s.owner_id = (select auth.uid())
-      and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and product_images.storage_path like (
+        p.shop_id::text || '/' || (select auth.uid())::text || '/%'
+      )
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+        or (
+          s.owner_id = (select auth.uid())
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+        )
+      )
   )
 )
 with check (
-  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
-  or exists (
+  exists (
     select 1
     from public.products p
     join public.shops s on s.id = p.shop_id
     where p.id = product_images.product_id
-      and s.owner_id = (select auth.uid())
-      and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and product_images.storage_path like (
+        p.shop_id::text || '/' || (select auth.uid())::text || '/%'
+      )
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+        or (
+          s.owner_id = (select auth.uid())
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+        )
+      )
   )
 );
 
