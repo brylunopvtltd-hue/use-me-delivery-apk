@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "android/**"
+      - "completion/**"
   pull_request:
     branches:
       - main
@@ -42,7 +43,7 @@ jobs:
       - name: Build debug APK
         env:
           USEME_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.USEME_SUPABASE_PUBLISHABLE_KEY }}
-        run: gradle --no-daemon :app:assembleDebug
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
       - name: Upload debug APK
         if: success()
