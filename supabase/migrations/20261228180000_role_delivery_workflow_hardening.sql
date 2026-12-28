@@ -927,7 +927,7 @@ for insert
 to authenticated
 with check (
   bucket_id = 'useme-products'
-  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (storage.foldername(storage.objects.name))[2] = (select auth.uid())::text
   and (
     (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
     or (
@@ -935,7 +935,7 @@ with check (
       and exists (
         select 1
         from public.shops s
-        where s.id::text = (storage.foldername(name))[1]
+        where s.id::text = (storage.foldername(storage.objects.name))[1]
           and s.owner_id = (select auth.uid())
       )
     )
@@ -949,7 +949,7 @@ for update
 to authenticated
 using (
   bucket_id = 'useme-products'
-  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (storage.foldername(storage.objects.name))[2] = (select auth.uid())::text
   and (
     (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
     or (
@@ -957,7 +957,7 @@ using (
       and exists (
         select 1
         from public.shops s
-        where s.id::text = (storage.foldername(name))[1]
+        where s.id::text = (storage.foldername(storage.objects.name))[1]
           and s.owner_id = (select auth.uid())
       )
     )
@@ -965,7 +965,7 @@ using (
 )
 with check (
   bucket_id = 'useme-products'
-  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (storage.foldername(storage.objects.name))[2] = (select auth.uid())::text
   and (
     (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
     or (
@@ -973,7 +973,7 @@ with check (
       and exists (
         select 1
         from public.shops s
-        where s.id::text = (storage.foldername(name))[1]
+        where s.id::text = (storage.foldername(storage.objects.name))[1]
           and s.owner_id = (select auth.uid())
       )
     )
@@ -987,7 +987,7 @@ for delete
 to authenticated
 using (
   bucket_id = 'useme-products'
-  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (storage.foldername(storage.objects.name))[2] = (select auth.uid())::text
   and (
     (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
     or (
@@ -995,7 +995,7 @@ using (
       and exists (
         select 1
         from public.shops s
-        where s.id::text = (storage.foldername(name))[1]
+        where s.id::text = (storage.foldername(storage.objects.name))[1]
           and s.owner_id = (select auth.uid())
       )
     )
