@@ -104,12 +104,15 @@ object OwnerManagementRepository {
             )
         }
 
-    suspend fun setProductStatus(productId: String, status: String, token: String) =
+    suspend fun setProductStatus(product: ManagedProduct, status: String, token: String) =
         withContext(Dispatchers.IO) {
             require(status in setOf("active", "archived", "draft"))
+            require(status != "active" || product.stock > 0) {
+                "Add stock before making this product active."
+            }
             request(
                 "PATCH",
-                "products?id=eq.$productId",
+                "products?id=eq.${product.id}",
                 token,
                 JSONObject().put("status", status)
             )
