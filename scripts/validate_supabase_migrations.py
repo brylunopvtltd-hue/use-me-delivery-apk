@@ -1,0 +1,56 @@
+from pathlib import Path
+import sys
+
+from pglast import parse_sql
+
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATIONS = ROOT / "supabase" / "migrations"
+
+def main() -> int:
+    files = sorted(MIGRATIONS.glob("*.sql"))
+    if not files:
+        print("No Supabase migration SQL files found.")
+        return 1
+
+    failed = False
+    for path in files:
+        sql = path.read_text(encoding="utf-8")
+        try:
+            parse_sql(sql)
+        except Exception as exc:
+            print(f"SQL parse failed: {path.relative_to(ROOT)}: {exc}")
+            failed = True
+            continue
+        print(f"SQL syntax OK: {path.relative_to(ROOT)}")
+
+    target = MIGRATIONS / "20261228180000_role_delivery_workflow_hardening.sql"
+    if target.exists():
+        sql = target.read_text(encoding="utf-8")
+        required = {
+            "safe signup role": "assigned_role := 'reseller';",
+            "inactive signup": "active_state := false;",
+            "catalogue shop approval": "s.status = 'approved'",
+            "atomic rider claim": "create or replace function public.claim_delivery_job",
+            "rider-owned status changes": "create or replace function public.update_rider_delivery_status",
+            "owner approval RPC": "create or replace function public.useme_approve_profile",
+            "no direct rider job update": 'drop policy if exists "rider accept or owner manage jobs"',
+            "trigger RPC execution revoked": "revoke execute on function public.useme_handle_new_auth_user()",
+        }
+        for label, fragment in required.items():
+            if fragment not in sql:
+                print(f"Missing security invariant: {label}")
+                failed = True
+        if "pg_catalog.coalesce(" in sql.lower():
+            print("Invalid schema-qualified COALESCE expression found.")
+            failed = True
+        if "service_role" in sql.lower():
+            print("Service-role references are not allowed in this client migration.")
+            failed = True
+
+    if failed:
+        return 1
+    print("Migration syntax and static security checks passed. No database was modified.")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
