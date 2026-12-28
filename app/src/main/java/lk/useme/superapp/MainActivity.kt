@@ -628,6 +628,7 @@ private fun OwnerPortalShortcuts(onOpenPortal: (String) -> Unit) {
 private fun OwnerOperationsSection(user: SignedInUser) {
     var shops by remember { mutableStateOf<List<ManagedShop>>(emptyList()) }
     var products by remember { mutableStateOf<List<ManagedProduct>>(emptyList()) }
+    var auditEvents by remember { mutableStateOf<List<AuditEvent>>(emptyList()) }
     var orders by remember { mutableStateOf<List<ManagedOrder>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var busyId by remember { mutableStateOf<String?>(null) }
@@ -642,6 +643,7 @@ private fun OwnerOperationsSection(user: SignedInUser) {
         try {
             shops = OwnerManagementRepository.loadShops(user.accessToken)
             products = OwnerManagementRepository.loadProducts(user.accessToken)
+            auditEvents = OwnerManagementRepository.loadAuditEvents(user.accessToken)
             orders = OwnerManagementRepository.loadOrders(user.accessToken)
         } catch (e: Exception) {
             error = e.message ?: "Unable to load Owner operations."
@@ -801,6 +803,27 @@ private fun OwnerOperationsSection(user: SignedInUser) {
                             enabled = busyId == null
                         ) { Text(if (product.status == "archived") "Restore" else "Archive") }
                     }
+                }
+            }
+        }
+
+        Text("Security & audit (${auditEvents.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        if (!loading && auditEvents.isEmpty() && error == null) {
+            Text("No operational audit events have been recorded yet.")
+        }
+        auditEvents.forEach { event ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        event.action.uppercase() + " • " + event.entityType.replace("_", " "),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (event.detail.isNotBlank()) Text(event.detail, style = MaterialTheme.typography.bodySmall)
+                    Text(event.entityId.take(8) + " • " + event.createdAt, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
