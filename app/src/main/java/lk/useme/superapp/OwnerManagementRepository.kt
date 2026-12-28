@@ -16,6 +16,14 @@ data class ManagedShop(
     val status: String
 )
 
+data class AuditEvent(
+    val action: String,
+    val entityType: String,
+    val entityId: String,
+    val detail: String,
+    val createdAt: String
+)
+
 data class ManagedProduct(
     val id: String,
     val name: String,
@@ -71,6 +79,29 @@ object OwnerManagementRepository {
                 JSONObject().put("status", status)
             )
         }
+
+    suspend fun loadAuditEvents(token: String): List<AuditEvent> = withContext(Dispatchers.IO) {
+        val rows = request(
+            "GET",
+            "activity_logs?select=action,entity_type,entity_id,details,created_at&order=created_at.desc&limit=100",
+            token
+        ) as JSONArray
+        (0 until rows.length()).map { index ->
+            val row = rows.getJSONObject(index)
+            val details = row.optJSONObject("details") ?: JSONObject()
+            val detail = details.optString("order_code")
+                .ifBlank { details.optString("status") }
+                .ifBlank { details.optString("role") }
+                .ifBlank { details.optString("stock") }
+            AuditEvent(
+                action = row.optString("action"),
+                entityType = row.optString("entity_type"),
+                entityId = row.optString("entity_id"),
+                detail = detail,
+                createdAt = row.optString("created_at")
+            )
+        }
+    }
 
     suspend fun loadProducts(token: String): List<ManagedProduct> = withContext(Dispatchers.IO) {
         val rows = request(
