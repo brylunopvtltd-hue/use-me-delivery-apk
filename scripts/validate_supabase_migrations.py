@@ -47,6 +47,8 @@ def main() -> int:
             "OTP verification before delivery": "extensions.crypt(p_delivery_otp, v_otp_hash) <> v_otp_hash",
             "no direct rider job update": 'drop policy if exists "rider accept or owner manage jobs"',
             "trigger RPC execution revoked": "revoke execute on function public.useme_handle_new_auth_user()",
+            "privacy-safe audit function": "create or replace function public.useme_log_activity",
+            "audit trigger for order writes": "create trigger useme_audit_orders",
         }
         for label, fragment in required.items():
             if fragment not in sql:
