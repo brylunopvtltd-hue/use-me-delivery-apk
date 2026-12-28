@@ -512,6 +512,7 @@ private object ShopOwnerRepository {
 private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
     var workspace by remember { mutableStateOf<ShopOwnerWorkspace?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var shopName by remember { mutableStateOf("") }
@@ -595,16 +596,19 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
             OutlinedTextField(shopAddress, { shopAddress = it }, label = { Text("Shop address") }, modifier = Modifier.fillMaxWidth())
             Button(
                 onClick = {
+                    saving = true
                     scope.launch {
                         try {
                             ShopOwnerRepository.createShop(user.userId, shopName, shopDescription, shopPhone, shopAddress, user.accessToken)
                             refresh += 1
                         } catch (e: Exception) {
                             error = e.message ?: "Could not create your shop."
+                        } finally {
+                            saving = false
                         }
                     }
                 },
-                enabled = !loading && shopName.isNotBlank(),
+                enabled = !loading && !saving && shopName.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Submit shop for approval") }
         }
@@ -626,16 +630,19 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                     OutlinedTextField(shopAddress, { shopAddress = it }, label = { Text("Shop address") }, modifier = Modifier.fillMaxWidth())
                     Button(
                         onClick = {
+                            saving = true
                             scope.launch {
                                 try {
                                     ShopOwnerRepository.updateShop(shop.id, shopName, shopDescription, shopPhone, shopAddress, user.accessToken)
                                     refresh += 1
                                 } catch (e: Exception) {
                                     error = e.message ?: "Could not update your shop."
+                                } finally {
+                                    saving = false
                                 }
                             }
                         },
-                        enabled = !loading && shopName.isNotBlank(),
+                        enabled = !loading && !saving && shopName.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Save shop details") }
                 }
@@ -667,7 +674,7 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
-                enabled = !loading
+                enabled = !loading && !saving
             ) { Text("Choose product photos (up to 6)") }
             Text(
                 if (selectedImageUris.isEmpty()) "No new photos selected."
@@ -681,6 +688,7 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                     if (price == null || price.signum() < 0 || stock == null || stock < 0) {
                         error = "Enter a valid LKR price and non-negative stock quantity."
                     } else {
+                        saving = true
                         scope.launch {
                             try {
                                 val savedProductId = ShopOwnerRepository.saveProduct(
@@ -709,6 +717,8 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                                 refresh += 1
                             } catch (e: Exception) {
                                 error = e.message ?: "Could not save this product."
+                            } finally {
+                                saving = false
                             }
                         }
                     }
