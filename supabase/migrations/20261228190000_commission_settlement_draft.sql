@@ -40,33 +40,93 @@ create table if not exists public.shop_commission_profiles (
   updated_at timestamptz not null default now()
 );
 
-alter table public.products
-  add column if not exists cost_price_lkr numeric(14,2) not null default 0
-  check (cost_price_lkr >= 0);
+-- Product costs are kept out of the public catalogue table so resellers cannot
+-- read supplier purchase prices through the normal products SELECT policy.
+create table if not exists public.product_costs (
+  product_id uuid primary key references public.products(id) on delete cascade,
+  cost_price_lkr numeric(14,2) not null default 0 check (cost_price_lkr >= 0),
+  updated_by uuid references public.profiles(id),
+  updated_at timestamptz not null default now()
+);
+alter table public.product_costs enable row level security;
+create policy "product costs owner or shop owner read"
+on public.product_costs for select to authenticated
+using (
+  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+  or exists (select 1 from public.products p join public.shops s on s.id = p.shop_id
+             where p.id = product_costs.product_id and s.owner_id = (select auth.uid()))
+);
+revoke insert, update, delete on public.product_costs from anon, authenticated;
 
--- Freeze product cost at order-line creation so later supplier price edits do not
--- rewrite the historical gross-profit calculation.
-alter table public.order_items
-  add column if not exists cost_price_snapshot_lkr numeric(14,2) not null default 0
-  check (cost_price_snapshot_lkr >= 0);
+-- Keep order-line cost snapshots in a private table, never in order_items where
+-- reseller read access could expose them.
+create table if not exists public.order_item_cost_snapshots (
+  order_item_id uuid primary key references public.order_items(id) on delete cascade,
+  cost_price_lkr numeric(14,2) not null check (cost_price_lkr >= 0),
+  created_at timestamptz not null default now()
+);
+alter table public.order_item_cost_snapshots enable row level security;
+revoke all on table public.order_item_cost_snapshots from public, anon, authenticated;
 
 create or replace function public.useme_snapshot_product_cost()
 returns trigger
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
+declare
+  v_cost numeric(14,2);
 begin
-  select p.cost_price_lkr into new.cost_price_snapshot_lkr
-  from public.products p where p.id = new.product_id;
+  select coalesce(pc.cost_price_lkr, 0) into v_cost
+  from public.products p
+  left join public.product_costs pc on pc.product_id = p.id
+  where p.id = new.product_id;
   if not found then raise exception 'Product was not found for cost snapshot'; end if;
+  insert into public.order_item_cost_snapshots(order_item_id, cost_price_lkr)
+  values (new.id, v_cost);
   return new;
 end;
-$;
+$$;
 drop trigger if exists useme_order_item_cost_snapshot on public.order_items;
 create trigger useme_order_item_cost_snapshot
-before insert on public.order_items
+after insert on public.order_items
 for each row execute function public.useme_snapshot_product_cost();
+
+create or replace function public.useme_set_product_cost(
+  p_product_id uuid, p_cost_price_lkr numeric
+)
+returns public.product_costs
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor uuid := auth.uid();
+  v_result public.product_costs;
+begin
+  if v_actor is null or p_cost_price_lkr is null or p_cost_price_lkr < 0 then
+    raise exception 'A valid product cost is required';
+  end if;
+  if not (
+    ((auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+      and exists (select 1 from public.profiles p where p.id = v_actor and p.role = 'owner' and p.is_active))
+    or exists (select 1 from public.products p join public.shops s on s.id = p.shop_id
+               where p.id = p_product_id and s.owner_id = v_actor
+                 and (auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner')
+  ) then raise exception 'Only the Owner or owning Shop Owner can set product cost'; end if;
+  insert into public.product_costs(product_id,cost_price_lkr,updated_by,updated_at)
+  values (p_product_id,round(p_cost_price_lkr,2),v_actor,now())
+  on conflict (product_id) do update set cost_price_lkr = excluded.cost_price_lkr,
+    updated_by = v_actor, updated_at = now()
+  returning * into v_result;
+  insert into public.activity_logs(actor_id,action,entity_type,entity_id,details)
+  values (v_actor,'product_cost_updated','products',p_product_id,
+          jsonb_build_object('cost_price_lkr',round(p_cost_price_lkr,2)));
+  return v_result;
+end;
+$$;
+revoke all on function public.useme_set_product_cost(uuid,numeric) from public, anon;
+grant execute on function public.useme_set_product_cost(uuid,numeric) to authenticated;
 
 create table if not exists public.order_financial_allocations (
   id uuid primary key default gen_random_uuid(),
@@ -318,9 +378,10 @@ begin
   where s.id = new.shop_id;
 
   select coalesce(sum(oi.quantity * oi.unit_price_lkr), 0),
-         coalesce(sum(oi.quantity * oi.cost_price_snapshot_lkr), 0)
+         coalesce(sum(oi.quantity * coalesce(cs.cost_price_lkr,0)), 0)
     into v_revenue, v_cost
   from public.order_items oi
+  left join public.order_item_cost_snapshots cs on cs.order_item_id = oi.id
   where oi.order_id = new.id;
 
   if v_shop_type = 'useme_owned' then
@@ -526,7 +587,7 @@ begin
   update public.order_financial_allocations
      set settlement_status = 'eligible'
    where settlement_status = 'held'
-     and refund_status = 'none'
+     and refund_status in ('none','partial')
      and review_expires_at <= now()
      and payment_reconciled = true
      and delivered_at::date between p_week_start and v_week_end;
