@@ -1,5 +1,8 @@
 package lk.useme.superapp
 
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -98,6 +101,14 @@ fun ResellerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(product.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(product.shopName.ifBlank { "Approved USE ME shop" }, style = MaterialTheme.typography.labelMedium)
+                    product.imageUrls.forEach { imageUrl ->
+                        AsyncImage(
+                            model = imageUrl,
+                            contentDescription = product.name + " product photo",
+                            modifier = Modifier.fillMaxWidth().height(180.dp),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
                     Text("LKR ${product.priceLkr}  •  Available: ${product.stock}")
                     if (product.description.isNotBlank()) Text(product.description, style = MaterialTheme.typography.bodySmall)
                     Button(
