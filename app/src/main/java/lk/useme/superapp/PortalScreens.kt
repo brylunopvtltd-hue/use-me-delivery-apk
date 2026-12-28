@@ -244,9 +244,20 @@ private data class ShopOwnerProduct(
     val imageUrls: List<String>
 )
 
+private data class ShopOwnerOrder(
+    val orderCode: String,
+    val customerName: String,
+    val customerPhone: String,
+    val status: String,
+    val subtotalLkr: String,
+    val deliveryFeeLkr: String,
+    val createdAt: String
+)
+
 private data class ShopOwnerWorkspace(
     val shop: ShopOwnerShop?,
-    val products: List<ShopOwnerProduct>
+    val products: List<ShopOwnerProduct>,
+    val orders: List<ShopOwnerOrder>
 )
 
 /**
@@ -294,7 +305,26 @@ private object ShopOwnerRepository {
                 )
             }
         }
-        ShopOwnerWorkspace(shop, products)
+        val orders = if (shop == null) emptyList() else {
+            val rows = request(
+                "GET",
+                "orders?select=order_code,customer_name,customer_phone,status,subtotal_lkr,delivery_fee_lkr,created_at&shop_id=eq." + shop.id + "&order=created_at.desc&limit=100",
+                token
+            ) as JSONArray
+            (0 until rows.length()).map { index ->
+                val row = rows.getJSONObject(index)
+                ShopOwnerOrder(
+                    orderCode = row.optString("order_code"),
+                    customerName = row.optString("customer_name"),
+                    customerPhone = row.optString("customer_phone"),
+                    status = row.optString("status"),
+                    subtotalLkr = row.optString("subtotal_lkr"),
+                    deliveryFeeLkr = row.optString("delivery_fee_lkr"),
+                    createdAt = row.optString("created_at")
+                )
+            }
+        }
+        ShopOwnerWorkspace(shop, products, orders)
     }
 
     suspend fun createShop(userId: String, name: String, description: String, phone: String, address: String, token: String) =
@@ -729,6 +759,26 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                     }
                 }
             }
+            Text("Incoming orders (${workspace?.orders?.size ?: 0})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (workspace?.orders.isNullOrEmpty()) {
+                Text("No orders have been placed for this shop yet.")
+            }
+            workspace?.orders?.forEach { order ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(order.orderCode, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(order.customerName + " • " + order.customerPhone)
+                        Text("Products LKR ${order.subtotalLkr} • Delivery LKR ${order.deliveryFeeLkr}")
+                        Text("Status: " + order.status.uppercase(), color = MaterialTheme.colorScheme.primary)
+                        Text(order.createdAt, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
             Text(
                 "Product photos are uploaded to the USE ME product gallery. Only shop owners can upload to their own shop; public images contain product content only.",
                 style = MaterialTheme.typography.bodySmall,
