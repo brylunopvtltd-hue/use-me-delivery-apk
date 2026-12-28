@@ -1,4 +1,4 @@
-\\set ON_ERROR_STOP on
+\set ON_ERROR_STOP on
 
 -- Install the auth.users trigger supplied by the hardening migration.
 drop trigger if exists useme_on_auth_user_created on auth.users;
@@ -11,7 +11,7 @@ select gen_random_uuid() as owner_id,
        gen_random_uuid() as reseller_id,
        gen_random_uuid() as staff_id,
        gen_random_uuid() as rider_id
-\\gset
+\gset
 
 insert into auth.users(id, email, raw_user_meta_data, raw_app_meta_data) values
   (:'owner_id'::uuid, 'Bryluno.pvt.ltd@gmail.com', '{}'::jsonb, '{}'::jsonb),
@@ -74,7 +74,7 @@ select set_config(
 insert into public.shops(owner_id, name, description, status)
 values (:'shop_owner_id'::uuid, 'Integration Test Shop', 'Disposable test shop', 'pending')
 returning id as shop_id
-\\gset
+\gset
 select set_config('test.shop_id', :'shop_id', false);
 
 select set_config('request.jwt.claim.sub', :'owner_id', false);
@@ -95,7 +95,7 @@ select set_config(
 insert into public.products(shop_id, name, description, price_lkr, stock, status)
 values (:'shop_id'::uuid, 'Integration Test Product', 'Disposable fixture', 100, 20, 'active')
 returning id as product_id
-\\gset
+\gset
 select set_config('test.product_id', :'product_id', false);
 
 insert into storage.objects(bucket_id, name)
@@ -137,7 +137,7 @@ from (
     jsonb_build_array(jsonb_build_object('product_id', :'product_id'::uuid, 'quantity', 2))
   ) as result
 ) created
-\\gset
+\gset
 select set_config('test.order1_id', :'order1_id', false);
 select set_config('test.otp1', :'otp1', false);
 
@@ -150,7 +150,7 @@ select set_config(
 );
 select public.staff_set_order_status(:'order1_id'::uuid, 'processing');
 select public.staff_set_order_status(:'order1_id'::uuid, 'ready');
-select id as job1_id from public.delivery_jobs where order_id = :'order1_id'::uuid \\gset
+select id as job1_id from public.delivery_jobs where order_id = :'order1_id'::uuid \gset
 select set_config('test.job1_id', :'job1_id', false);
 
 -- Rider claims the waiting job and confirms pickup.
@@ -161,7 +161,7 @@ select set_config(
   false
 );
 select public.claim_delivery_job(:'job1_id'::uuid);
-select (public.update_rider_delivery_status(:'job1_id'::uuid, 'picked_up', null) ->> 'ok') as pickup_ok \\gset
+select (public.update_rider_delivery_status(:'job1_id'::uuid, 'picked_up', null) ->> 'ok') as pickup_ok \gset
 
 -- Five wrong OTP attempts must persist and lock verification for 15 minutes.
 do $$
@@ -203,7 +203,8 @@ from (
     jsonb_build_array(jsonb_build_object('product_id', :'product_id'::uuid, 'quantity', 1))
   ) as result
 ) created
-\\gset
+\gset
+select set_config('test.order2_id', :'order2_id', false);
 
 select set_config('request.jwt.claim.sub', :'staff_id', false);
 select set_config(
@@ -213,7 +214,7 @@ select set_config(
 );
 select public.staff_set_order_status(:'order2_id'::uuid, 'processing');
 select public.staff_set_order_status(:'order2_id'::uuid, 'ready');
-select id as job2_id from public.delivery_jobs where order_id = :'order2_id'::uuid \\gset
+select id as job2_id from public.delivery_jobs where order_id = :'order2_id'::uuid \gset
 
 select set_config('request.jwt.claim.sub', :'rider_id', false);
 select set_config(
@@ -225,11 +226,12 @@ select public.claim_delivery_job(:'job2_id'::uuid);
 select public.update_rider_delivery_status(:'job2_id'::uuid, 'picked_up', null);
 select (
   public.update_rider_delivery_status(:'job2_id'::uuid, 'delivered', :'otp2') ->> 'ok'
-) as delivery_ok \\gset
+) as delivery_ok \gset
+select set_config('test.delivery_ok', :'delivery_ok', false);
 
-do $$
+do $
 begin
-  if :'delivery_ok' <> 'true' then
+  if current_setting('test.delivery_ok') <> 'true' then
     raise exception 'Correct customer OTP did not complete delivery';
   end if;
 end
@@ -255,7 +257,7 @@ from (
     jsonb_build_array(jsonb_build_object('product_id', :'product_id'::uuid, 'quantity', 1))
   ) as result
 ) created
-\\gset
+\gset
 
 select set_config('request.jwt.claim.sub', :'owner_id', false);
 select set_config(
