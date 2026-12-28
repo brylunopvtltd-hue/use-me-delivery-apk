@@ -116,6 +116,34 @@ def main() -> int:
             print("Commission migration must contain exactly one transaction commit.")
             failed = True
 
+    settlement = MIGRATIONS / "20261228200000_manual_settlement_approval.sql"
+    if settlement.exists():
+        sql = settlement.read_text(encoding="utf-8")
+        required_settlement = {
+            "Owner-only batch approval": "create or replace function public.useme_approve_weekly_settlement",
+            "prepared batch required": "v_batch.status <> 'prepared'",
+            "eligible reconciled ledger required": "a.payment_reconciled",
+            "explicit manual payout confirmation": "create or replace function public.useme_record_weekly_settlement_paid",
+            "external payout reference required": "length(v_reference) < 3",
+            "approved batch required before paid": "v_batch.status <> 'approved'",
+            "ledger paid only after confirmation": "update public.settlement_ledger set status = 'paid'",
+            "payout never executed automatically": "payout_reference = v_reference",
+        }
+        for label, fragment in required_settlement.items():
+            if fragment not in sql:
+                print(f"Missing settlement approval invariant: {label}")
+                failed = True
+        for signature in (
+            "public.useme_approve_weekly_settlement(uuid)",
+            "public.useme_record_weekly_settlement_paid(uuid,text,text,text)",
+        ):
+            if f"grant execute on function {signature} to authenticated" not in sql:
+                print(f"Settlement RPC missing authenticated grant: {signature}")
+                failed = True
+        if sql.count("commit;") != 1:
+            print("Manual settlement migration must contain exactly one transaction commit.")
+            failed = True
+
     if failed:
         return 1
     print("Migration syntax and static security checks passed. No database was modified.")
