@@ -141,5 +141,25 @@ begin
 end
 $$;
 
+select id as final_batch_id from public.settlement_batches
+where batch_week_start = current_date - 6
+\gset
+select set_config('test.final_batch_id', :'final_batch_id', false);
+select public.useme_approve_weekly_settlement(:'final_batch_id'::uuid);
+select public.useme_record_weekly_settlement_paid(
+  :'final_batch_id'::uuid, 'other', 'TEST-REF-2026', 'Disposable test only'
+);
+do $
+begin
+  if not exists (select 1 from public.settlement_batches
+    where id = current_setting('test.final_batch_id')::uuid and status = 'paid') then
+    raise exception 'Final settlement confirmation missing';
+  end if;
+  if exists (select 1 from public.settlement_ledger
+    where batch_id = current_setting('test.final_batch_id')::uuid and status = 'batched') then
+    raise exception 'Settlement ledger contains unpaid batched entries';
+  end if;
+end $;
+
 reset role;
 select 'USEME_COMMISSION_SETTLEMENT_INTEGRATION_OK' as result;
