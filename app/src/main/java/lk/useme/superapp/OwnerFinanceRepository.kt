@@ -140,9 +140,7 @@ object OwnerFinanceRepository {
                     amountLkr = row.optString("amount_lkr"),
                     entryType = row.optString("entry_type"),
                     status = row.optString("status"),
-                    createdAt = row.optString("created_at"),
-                    payoutMethod = row.optString("payout_method"),
-                    payoutReference = row.optString("payout_reference")
+                    createdAt = row.optString("created_at")
                 )
             },
             batches = (0 until batches.length()).map { i ->
@@ -152,7 +150,9 @@ object OwnerFinanceRepository {
                     weekStart = row.optString("batch_week_start"),
                     weekEnd = row.optString("batch_week_end"),
                     status = row.optString("status"),
-                    createdAt = row.optString("created_at")
+                    createdAt = row.optString("created_at"),
+                    payoutMethod = row.optString("payout_method"),
+                    payoutReference = row.optString("payout_reference")
                 )
             }
         )
