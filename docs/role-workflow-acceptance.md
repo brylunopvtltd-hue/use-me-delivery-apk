@@ -15,6 +15,7 @@ is a review artifact only. It has **not** been applied to any Supabase project.
 ## Phase 1 implementation scope
 
 - Ignore user-editable signup role metadata; new non-owner users are inactive pending accounts.
+- Store only the rotating Supabase refresh token encrypted with Android Keystore; restore sessions at startup, refresh access tokens while active, and clear the secure session on sign-out.
 - Allow an active Owner to approve a profile and assign one of the four team roles.
 - Correct catalogue visibility: resellers/riders see active products only from approved shops.
 - Remove broad direct rider updates to jobs and orders.
@@ -32,7 +33,8 @@ is a review artifact only. It has **not** been applied to any Supabase project.
 ## Required database tests before any production application
 
 1. New signup with requested_role=owner/staff/rider/shop_owner remains inactive and receives no elevated role.
-2. Only an active Owner can approve another profile.
+2. Relaunch restores a valid session, rotates the refresh token, and sign-out clears encrypted session data.
+3. Only an active Owner can approve another profile.
 3. An Owner cannot accidentally disable or demote their own profile through the approval RPC.
 4. Reseller sees only active products belonging to approved shops.
 5. Shop Owner sees and manages only their own shop and products.
