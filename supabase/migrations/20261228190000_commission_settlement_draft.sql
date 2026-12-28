@@ -44,6 +44,30 @@ alter table public.products
   add column if not exists cost_price_lkr numeric(14,2) not null default 0
   check (cost_price_lkr >= 0);
 
+-- Freeze product cost at order-line creation so later supplier price edits do not
+-- rewrite the historical gross-profit calculation.
+alter table public.order_items
+  add column if not exists cost_price_snapshot_lkr numeric(14,2) not null default 0
+  check (cost_price_snapshot_lkr >= 0);
+
+create or replace function public.useme_snapshot_product_cost()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $
+begin
+  select p.cost_price_lkr into new.cost_price_snapshot_lkr
+  from public.products p where p.id = new.product_id;
+  if not found then raise exception 'Product was not found for cost snapshot'; end if;
+  return new;
+end;
+$;
+drop trigger if exists useme_order_item_cost_snapshot on public.order_items;
+create trigger useme_order_item_cost_snapshot
+before insert on public.order_items
+for each row execute function public.useme_snapshot_product_cost();
+
 create table if not exists public.order_financial_allocations (
   id uuid primary key default gen_random_uuid(),
   order_id uuid not null unique references public.orders(id),
@@ -64,6 +88,10 @@ create table if not exists public.order_financial_allocations (
   payment_reconciled boolean not null default false,
   refund_status text not null default 'none'
     check (refund_status in ('none','pending','partial','full','disputed')),
+  refund_amount_lkr numeric(14,2) not null default 0 check (refund_amount_lkr >= 0),
+  payment_reference text not null default '',
+  payment_reconciled_by uuid references public.profiles(id),
+  payment_reconciled_at timestamptz,
   settlement_status text not null default 'held'
     check (settlement_status in ('held','eligible','batched','paid','cancelled')),
   created_at timestamptz not null default now(),
@@ -290,9 +318,9 @@ begin
   where s.id = new.shop_id;
 
   select coalesce(sum(oi.quantity * oi.unit_price_lkr), 0),
-         coalesce(sum(oi.quantity * p.cost_price_lkr), 0)
+         coalesce(sum(oi.quantity * oi.cost_price_snapshot_lkr), 0)
     into v_revenue, v_cost
-  from public.order_items oi join public.products p on p.id = oi.product_id
+  from public.order_items oi
   where oi.order_id = new.id;
 
   if v_shop_type = 'useme_owned' then
@@ -362,7 +390,11 @@ declare
   v_actor uuid := auth.uid();
   v_allocation public.order_financial_allocations;
   v_refund numeric(14,2);
+  v_delta numeric(14,2);
   v_ratio numeric;
+  v_reseller_adjustment numeric(14,2);
+  v_platform_adjustment numeric(14,2);
+  v_shop_adjustment numeric(14,2);
 begin
   if v_actor is null
      or (auth.jwt() -> 'app_metadata' ->> 'role') <> 'owner'
@@ -376,15 +408,48 @@ begin
   select * into v_allocation from public.order_financial_allocations
    where order_id = p_order_id for update;
   if not found then raise exception 'Delivered order allocation was not found'; end if;
-  if p_refund_amount_lkr > v_allocation.eligible_merchandise_lkr then
+  v_refund := round(p_refund_amount_lkr, 2);
+  if v_refund > v_allocation.eligible_merchandise_lkr then
     raise exception 'Refund cannot exceed eligible merchandise amount';
   end if;
-  v_refund := round(p_refund_amount_lkr, 2);
+  if v_refund < v_allocation.refund_amount_lkr then
+    raise exception 'Cumulative refund amount cannot be reduced';
+  end if;
+  v_delta := v_refund - v_allocation.refund_amount_lkr;
+
+  if p_refund_status in ('partial','full') then
+    if (p_refund_status = 'full' and v_refund <> v_allocation.eligible_merchandise_lkr)
+       or (p_refund_status = 'partial' and v_refund >= v_allocation.eligible_merchandise_lkr) then
+      raise exception 'Refund amount does not match the selected refund status';
+    end if;
+    if v_delta > 0 and v_allocation.eligible_merchandise_lkr > 0 then
+      v_ratio := v_delta / v_allocation.eligible_merchandise_lkr;
+      v_reseller_adjustment := round(v_allocation.reseller_commission_lkr * v_ratio, 2);
+      v_platform_adjustment := round(v_allocation.platform_fee_lkr * v_ratio, 2);
+      v_shop_adjustment := round(v_allocation.shop_owner_proceeds_lkr * v_ratio, 2);
+
+      insert into public.settlement_ledger(
+        allocation_id, beneficiary_type, beneficiary_id, amount_lkr, entry_type
+      ) values
+        (v_allocation.id, 'reseller', v_allocation.reseller_id, -v_reseller_adjustment, 'refund_adjustment'),
+        (v_allocation.id, 'platform', null, -v_platform_adjustment, 'refund_adjustment'),
+        (v_allocation.id, 'shop_owner',
+          (select s.owner_id from public.shops s where s.id = v_allocation.shop_id),
+          -v_shop_adjustment, 'refund_adjustment')
+      on conflict (allocation_id, beneficiary_type, entry_type)
+      do update set amount_lkr = public.settlement_ledger.amount_lkr + excluded.amount_lkr;
+    end if;
+  end if;
+
   update public.order_financial_allocations
      set refund_status = p_refund_status,
-         settlement_status = case when p_refund_status in ('pending','disputed')
-           then 'held' else settlement_status end
+         refund_amount_lkr = case when p_refund_status in ('partial','full') then v_refund else refund_amount_lkr end,
+         settlement_status = case
+           when p_refund_status in ('pending','disputed') then 'held'
+           when p_refund_status = 'full' then 'cancelled'
+           else 'held' end
    where id = v_allocation.id returning * into v_allocation;
+
   insert into public.activity_logs(actor_id, action, entity_type, entity_id, details)
   values (v_actor, 'refund_review_recorded', 'orders', p_order_id,
           jsonb_build_object('refund_amount_lkr', v_refund,
@@ -394,6 +459,46 @@ end;
 $$;
 revoke all on function public.useme_record_refund_review(uuid,numeric,text,text) from public, anon;
 grant execute on function public.useme_record_refund_review(uuid,numeric,text,text) to authenticated;
+
+-- Owner records the verified COD handover or gateway receipt. This does not issue a payout.
+create or replace function public.useme_reconcile_order_payment(
+  p_order_id uuid, p_payment_method text, p_payment_reference text default ''
+)
+returns public.order_financial_allocations
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor uuid := auth.uid();
+  v_result public.order_financial_allocations;
+begin
+  if v_actor is null
+     or (auth.jwt() -> 'app_metadata' ->> 'role') <> 'owner'
+     or not exists (select 1 from public.profiles p
+                    where p.id = v_actor and p.role = 'owner' and p.is_active)
+  then raise exception 'Only an active Owner can reconcile order payments'; end if;
+  if p_payment_method not in ('cod','online') then
+    raise exception 'Payment method must be COD or online';
+  end if;
+  update public.order_financial_allocations
+     set payment_method = p_payment_method,
+         payment_reference = coalesce(p_payment_reference,''),
+         payment_reconciled = true,
+         payment_reconciled_by = v_actor,
+         payment_reconciled_at = now()
+   where order_id = p_order_id and refund_status = 'none'
+   returning * into v_result;
+  if not found then raise exception 'Eligible delivered order allocation was not found or is on refund hold'; end if;
+  insert into public.activity_logs(actor_id, action, entity_type, entity_id, details)
+  values (v_actor, 'order_payment_reconciled', 'orders', p_order_id,
+          jsonb_build_object('payment_method',p_payment_method,
+          'payment_reference',coalesce(p_payment_reference,'')));
+  return v_result;
+end;
+$$;
+revoke all on function public.useme_reconcile_order_payment(uuid,text,text) from public, anon;
+grant execute on function public.useme_reconcile_order_payment(uuid,text,text) to authenticated;
 
 -- Weekly batch creation is a preview/queue only. It never executes a bank/mobile payout.
 create or replace function public.useme_prepare_weekly_settlement(p_week_start date)
