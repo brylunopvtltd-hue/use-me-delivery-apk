@@ -5,13 +5,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -23,7 +26,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,10 +66,12 @@ private fun UseMeApp() {
     if (signedInUser == null) {
         SignInScreen(onSignedIn = { signedInUser = it })
     } else {
-        PortalPlaceholder(
-            user = signedInUser!!,
-            onSignOut = { signedInUser = null }
-        )
+        val user = signedInUser!!
+        if (user.role == "owner") {
+            OwnerDashboard(user = user, onSignOut = { signedInUser = null })
+        } else {
+            RolePortalPlaceholder(user = user, onSignOut = { signedInUser = null })
+        }
     }
 }
 
@@ -79,6 +86,7 @@ private fun SignInScreen(onSignedIn: (SignedInUser) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -104,13 +112,13 @@ private fun SignInScreen(onSignedIn: (SignedInUser) -> Unit) {
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
-                    text = "Sign in",
+                    text = "Owner & Team Sign in",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Sign in with the email address assigned to your USE ME account.",
+                    text = "Use the email address and password assigned to your USE ME account.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -197,12 +205,158 @@ private fun SignInScreen(onSignedIn: (SignedInUser) -> Unit) {
 }
 
 @Composable
-private fun PortalPlaceholder(
-    user: SignedInUser,
-    onSignOut: () -> Unit
-) {
-    val roleName = when (user.role) {
-        "owner" -> "Owner Workspace"
+private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit) {
+    var overview by remember { mutableStateOf<OwnerOverview?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var refreshKey by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(user.accessToken, refreshKey) {
+        isLoading = true
+        errorMessage = null
+        try {
+            overview = DashboardRepository.loadOwnerOverview(user.accessToken)
+        } catch (error: Exception) {
+            errorMessage = error.message ?: "Unable to load the live overview."
+        } finally {
+            isLoading = false
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("USE ME", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                Text("Owner Workspace", style = MaterialTheme.typography.bodyMedium)
+            }
+            TextButton(onClick = onSignOut) { Text("Sign out") }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text("Executive overview", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Live counts from your authenticated Supabase session. Row-level security remains active.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    "Owner account: verified",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Business records", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            TextButton(
+                onClick = { refreshKey += 1 },
+                enabled = !isLoading
+            ) { Text("Refresh") }
+        }
+
+        if (isLoading) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator()
+                Spacer(modifier = Modifier.padding(6.dp))
+                Text("Loading live data…")
+            }
+        }
+
+        if (errorMessage != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Text(
+                    text = errorMessage!!,
+                    modifier = Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+        }
+
+        overview?.let { data ->
+            MetricCard("Orders", data.orders.toString(), "All orders visible to Owner")
+            MetricCard("Shops", data.shops.toString(), "Shop records visible to Owner")
+            MetricCard("Products", data.products.toString(), "Product records visible to Owner")
+            MetricCard("People", data.people.toString(), "Profiles visible to Owner")
+            MetricCard("Delivery jobs", data.deliveryJobs.toString(), "Delivery records visible to Owner")
+
+            if (
+                data.orders == 0 && data.shops == 0 && data.products == 0 &&
+                data.people <= 1 && data.deliveryJobs == 0
+            ) {
+                Text(
+                    "The current project has no operational sample records. This screen does not create demo data.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Text(
+            "Next modules: Orders • Shops • Products • People & Permissions • Finance • Delivery • Reports",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            "This is the first live Owner overview; detailed management modules are still under development.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun MetricCard(title: String, value: String, description: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun RolePortalPlaceholder(user: SignedInUser, onSignOut: () -> Unit) {
+    val portalName = when (user.role) {
         "shop_owner" -> "Shop Owner Portal"
         "reseller" -> "Reseller Portal"
         "staff" -> "Staff Portal"
@@ -211,32 +365,20 @@ private fun PortalPlaceholder(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
+        modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = "USE ME",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.ExtraBold
-        )
+        Text("USE ME", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold)
         Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = roleName,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
-        )
+        Text(portalName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Your account is authenticated and its active role has been verified. Portal modules are being built next.",
+            "Your account is authenticated and its active role has been verified. This portal's operational modules are being built next.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(24.dp))
-        TextButton(onClick = onSignOut) {
-            Text("Sign out")
-        }
+        Spacer(modifier = Modifier.height(20.dp))
+        TextButton(onClick = onSignOut) { Text("Sign out") }
     }
 }
