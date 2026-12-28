@@ -41,6 +41,8 @@ def main() -> int:
             "product gallery table": "create table if not exists public.product_images",
             "product image bucket": "'useme-products'",
             "storage upload policy": 'create policy "USE ME product image upload"',
+            "hashed delivery OTP": "extensions.crypt(v_delivery_otp, extensions.gen_salt('bf'))",
+            "OTP verification before delivery": "extensions.crypt(p_delivery_otp, v_otp_hash) <> v_otp_hash",
             "no direct rider job update": 'drop policy if exists "rider accept or owner manage jobs"',
             "trigger RPC execution revoked": "revoke execute on function public.useme_handle_new_auth_user()",
         }
