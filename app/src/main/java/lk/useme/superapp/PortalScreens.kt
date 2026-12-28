@@ -154,6 +154,28 @@ fun RolePortalDashboard(user: SignedInUser, onSignOut: () -> Unit) {
             }
         }
 
+        Text("Recent live records", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (!loading && data?.records.isNullOrEmpty() && error == null) {
+            Text("No records are currently visible to this account.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        data?.records?.forEach { record ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(record.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text(record.status, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (record.subtitle.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(record.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
         Text("Portal modules", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         modules.forEach { module ->
             Card(
@@ -169,7 +191,7 @@ fun RolePortalDashboard(user: SignedInUser, onSignOut: () -> Unit) {
             }
         }
         Text(
-            "These portal foundations show live, permission-filtered counts. Create/update actions and complete operational workflows are the next implementation stage; no demo records are created.",
+            "Records shown here are read-only and filtered by Supabase permissions. Order creation, product editing, job claiming and status changes will be enabled only after secure backend rules are verified.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
