@@ -70,9 +70,9 @@ object AuthRepository {
 
     suspend fun restoreSession(context: Context): SignedInUser? =
         withContext(Dispatchers.IO) {
-            requireConfigured()
             val refreshToken = SessionStore.read(context) ?: return@withContext null
             try {
+                requireConfigured()
                 val auth = request(
                     method = "POST",
                     path = "/auth/v1/token?grant_type=refresh_token",
