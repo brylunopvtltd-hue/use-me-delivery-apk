@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -73,16 +74,46 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun UseMeApp() {
+    val context = LocalContext.current
     var signedInUser by remember { mutableStateOf<SignedInUser?>(null) }
+    var restoringSession by remember { mutableStateOf(true) }
 
-    if (signedInUser == null) {
-        SignInScreen(onSignedIn = { signedInUser = it })
+    LaunchedEffect(Unit) {
+        try {
+            signedInUser = AuthRepository.restoreSession(context)
+        } finally {
+            restoringSession = false
+        }
+    }
+
+    val signOut: () -> Unit = {
+        SessionStore.clear(context)
+        signedInUser = null
+    }
+
+    if (restoringSession) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(12.dp))
+            Text("Securely restoring your USE ME session…")
+        }
+    } else if (signedInUser == null) {
+        SignInScreen(
+            onSignedIn = { user ->
+                SessionStore.save(context, user.refreshToken)
+                signedInUser = user
+            }
+        )
     } else {
         val user = signedInUser!!
         if (user.role == "owner") {
-            OwnerWorkspace(user = user, onSignOut = { signedInUser = null })
+            OwnerWorkspace(user = user, onSignOut = signOut)
         } else {
-            RolePortalDashboard(user = user, onSignOut = { signedInUser = null })
+            RolePortalDashboard(user = user, onSignOut = signOut)
         }
     }
 }
