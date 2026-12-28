@@ -60,6 +60,11 @@ with check (
   (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
 );
 
+-- Prevent direct RPC execution of the Auth trigger function.
+-- PostgreSQL trigger execution does not require callers to have EXECUTE
+-- permission; this closes the exposed PostgREST RPC surface.
+revoke execute on function public.useme_handle_new_auth_user() from public, anon, authenticated;
+
 -- Owner must also be able to add order line items.
 drop policy if exists "owner insert order items" on public.order_items;
 create policy "owner insert order items"
