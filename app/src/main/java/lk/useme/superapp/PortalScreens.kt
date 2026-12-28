@@ -491,6 +491,11 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
     var productStock by remember { mutableStateOf("1") }
     var editingProduct by remember { mutableStateOf<ShopOwnerProduct?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var selectedImageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 6)
+    ) { selectedImageUris = it }
 
     LaunchedEffect(user.userId, user.accessToken, refresh) {
         loading = true
@@ -623,6 +628,19 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
             )
+            TextButton(
+                onClick = {
+                    imagePicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                enabled = !loading
+            ) { Text("Choose product photos (up to 6)") }
+            Text(
+                if (selectedImageUris.isEmpty()) "No new photos selected."
+                else selectedImageUris.size.toString() + " photo(s) selected.",
+                style = MaterialTheme.typography.bodySmall
+            )
             Button(
                 onClick = {
                     val price = productPrice.toBigDecimalOrNull()
@@ -632,10 +650,24 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                     } else {
                         scope.launch {
                             try {
-                                ShopOwnerRepository.saveProduct(
+                                val savedProductId = ShopOwnerRepository.saveProduct(
                                     shop.id, editingProduct?.id, productName, productDescription,
                                     price, stock, user.accessToken
                                 )
+                                if (selectedImageUris.isNotEmpty()) {
+                                    try {
+                                        ShopOwnerRepository.uploadProductImages(
+                                            savedProductId, shop.id, user.userId,
+                                            selectedImageUris, context.contentResolver, user.accessToken
+                                        )
+                                    } catch (photoError: Exception) {
+                                        error = "Product saved, but photo upload failed: " +
+                                            (photoError.message ?: "Please retry the photo upload.")
+                                        refresh += 1
+                                        return@launch
+                                    }
+                                }
+                                selectedImageUris = emptyList()
                                 productName = ""
                                 productDescription = ""
                                 productPrice = ""
@@ -676,6 +708,14 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                         Text("LKR " + product.priceLkr + "  •  Stock: " + product.stock)
                         Text(product.status.replace("_", " ").uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         if (product.description.isNotBlank()) Text(product.description, style = MaterialTheme.typography.bodySmall)
+                        product.imageUrls.forEach { imageUrl ->
+                            AsyncImage(
+                                model = imageUrl,
+                                contentDescription = product.name + " product photo",
+                                modifier = Modifier.fillMaxWidth().height(180.dp),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
                         TextButton(onClick = {
                             editingProduct = product
                             productName = product.name
@@ -687,7 +727,7 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                 }
             }
             Text(
-                "Product photos and reseller order handling will be connected after Storage permissions and the secure order workflow are verified.",
+                "Product photos are uploaded to the USE ME product gallery. Only shop owners can upload to their own shop; public images contain product content only.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
