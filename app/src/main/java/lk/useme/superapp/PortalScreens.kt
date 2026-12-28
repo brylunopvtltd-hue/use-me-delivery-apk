@@ -1,5 +1,14 @@
 package lk.useme.superapp
 
+import android.content.ContentResolver
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -231,7 +240,8 @@ private data class ShopOwnerProduct(
     val description: String,
     val priceLkr: String,
     val stock: Int,
-    val status: String
+    val status: String,
+    val imageUrls: List<String>
 )
 
 private data class ShopOwnerWorkspace(
@@ -263,7 +273,7 @@ private object ShopOwnerRepository {
         val products = if (shop == null) emptyList() else {
             val rows = request(
                 "GET",
-                "products?select=id,name,description,price_lkr,stock,status&shop_id=eq." + shop.id + "&order=created_at.desc&limit=100",
+                "products?select=id,name,description,price_lkr,stock,status,product_images(storage_path,sort_order)&shop_id=eq." + shop.id + "&order=created_at.desc&limit=100",
                 token
             ) as JSONArray
             (0 until rows.length()).map { index ->
@@ -274,7 +284,13 @@ private object ShopOwnerRepository {
                     description = row.optString("description"),
                     priceLkr = row.optString("price_lkr"),
                     stock = row.optInt("stock"),
-                    status = row.optString("status")
+                    status = row.optString("status"),
+                    imageUrls = row.optJSONArray("product_images")?.let { images ->
+                        (0 until images.length()).map { imageIndex ->
+                            val imagePath = images.getJSONObject(imageIndex).optString("storage_path")
+                            baseUrl + "/storage/v1/object/public/useme-products/" + imagePath
+                        }
+                    } ?: emptyList()
                 )
             }
         }
@@ -302,7 +318,7 @@ private object ShopOwnerRepository {
             request("PATCH", "shops?id=eq." + shopId, token, body)
         }
 
-    suspend fun saveProduct(shopId: String, productId: String?, name: String, description: String, price: BigDecimal, stock: Int, token: String) =
+    suspend fun saveProduct(shopId: String, productId: String?, name: String, description: String, price: BigDecimal, stock: Int, token: String): String =
         withContext(Dispatchers.IO) {
             val body = JSONObject()
                 .put("name", name.trim())
@@ -312,11 +328,112 @@ private object ShopOwnerRepository {
                 .put("status", if (stock > 0) "active" else "out_of_stock")
             if (productId == null) {
                 body.put("shop_id", shopId)
-                request("POST", "products", token, body)
+                val created = request("POST", "products?select=id", token, body) as JSONArray
+                check(created.length() == 1) { "The product was saved but its record ID could not be confirmed." }
+                created.getJSONObject(0).optString("id")
             } else {
                 request("PATCH", "products?id=eq." + productId, token, body)
+                productId
             }
         }
+
+    suspend fun uploadProductImages(
+        productId: String,
+        shopId: String,
+        userId: String,
+        uris: List<Uri>,
+        resolver: ContentResolver,
+        token: String
+    ) = withContext(Dispatchers.IO) {
+        require(uris.size <= 6) { "Choose up to 6 product photos at a time." }
+        uris.forEachIndexed { index, uri ->
+            val mime = resolver.getType(uri)
+            val extension = when (mime) {
+                "image/jpeg" -> "jpg"
+                "image/png" -> "png"
+                "image/webp" -> "webp"
+                else -> throw IllegalArgumentException("Choose JPG, PNG, or WebP product photos only.")
+            }
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("Could not read a selected product photo.")
+            require(bytes.isNotEmpty() && bytes.size <= 5 * 1024 * 1024) {
+                "Each product photo must be smaller than 5 MB."
+            }
+            val path = "$shopId/$userId/" + java.util.UUID.randomUUID().toString() + ".$extension"
+            uploadStorageObject(path, mime!!, bytes, token)
+            val publicUrl = baseUrl + "/storage/v1/object/public/useme-products/" + path
+            try {
+                request(
+                    "POST",
+                    "product_images",
+                    token,
+                    JSONObject()
+                        .put("product_id", productId)
+                        .put("storage_path", path)
+                        .put("sort_order", index)
+                )
+                if (index == 0) {
+                    request(
+                        "PATCH",
+                        "products?id=eq.$productId",
+                        token,
+                        JSONObject().put("image_url", publicUrl)
+                    )
+                }
+            } catch (error: Exception) {
+                deleteStorageObject(path, token)
+                throw error
+            }
+        }
+    }
+
+    private fun uploadStorageObject(path: String, mime: String, bytes: ByteArray, token: String) {
+        val encodedPath = path.split("/").joinToString("/") {
+            java.net.URLEncoder.encode(it, Charsets.UTF_8.name())
+        }
+        val connection = (URL("$baseUrl/storage/v1/object/useme-products/$encodedPath").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            doOutput = true
+            setRequestProperty("apikey", publishableKey)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", mime)
+            setRequestProperty("x-upsert", "false")
+        }
+        try {
+            connection.outputStream.use { it.write(bytes) }
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val detail = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                throw IllegalStateException("Photo upload failed (HTTP $status). " + detail.take(160))
+            }
+            connection.inputStream?.use { it.readBytes() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun deleteStorageObject(path: String, token: String) {
+        val connection = (URL("$baseUrl/storage/v1/object/useme-products").openConnection() as HttpURLConnection).apply {
+            requestMethod = "DELETE"
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            doOutput = true
+            setRequestProperty("apikey", publishableKey)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            val body = JSONObject().put("prefixes", JSONArray().put(path))
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            connection.responseCode
+        } catch (_: Exception) {
+            // Preserve the primary database error if orphan cleanup also fails.
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     private fun request(method: String, path: String, token: String, body: JSONObject? = null): Any {
         val connection = (URL(baseUrl + "/rest/v1/" + path).openConnection() as HttpURLConnection).apply {
