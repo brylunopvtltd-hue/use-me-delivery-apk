@@ -143,6 +143,7 @@ object OwnerFinanceRepository {
                     createdAt = row.optString("created_at")
                 )
             },
+            // Payout confirmation metadata is stored on settlement batches, not ledger entries.
             batches = (0 until batches.length()).map { i ->
                 val row = batches.getJSONObject(i)
                 FinanceSettlementBatch(
