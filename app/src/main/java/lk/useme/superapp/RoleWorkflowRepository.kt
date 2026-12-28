@@ -1,5 +1,12 @@
 package lk.useme.superapp
 
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -14,7 +21,8 @@ data class CatalogueProduct(
     val name: String,
     val description: String,
     val priceLkr: String,
-    val stock: Int
+    val stock: Int,
+    val imageUrls: List<String>
 )
 
 data class WorkflowOrder(
@@ -45,7 +53,7 @@ object RoleWorkflowRepository {
     suspend fun loadCatalogue(token: String): List<CatalogueProduct> = withContext(Dispatchers.IO) {
         val rows = request(
             "GET",
-            "products?select=id,shop_id,name,description,price_lkr,stock,shops(name)&status=eq.active&order=created_at.desc&limit=100",
+            "products?select=id,shop_id,name,description,price_lkr,stock,shops(name),product_images(storage_path,sort_order)&status=eq.active&order=created_at.desc&limit=100",
             token
         ) as JSONArray
         (0 until rows.length()).map { index ->
@@ -58,7 +66,13 @@ object RoleWorkflowRepository {
                 name = row.optString("name"),
                 description = row.optString("description"),
                 priceLkr = row.optString("price_lkr"),
-                stock = row.optInt("stock")
+                stock = row.optInt("stock"),
+                imageUrls = row.optJSONArray("product_images")?.let { images ->
+                    (0 until images.length()).map { imageIndex ->
+                        baseUrl + "/storage/v1/object/public/useme-products/" +
+                            images.getJSONObject(imageIndex).optString("storage_path")
+                    }
+                } ?: emptyList()
             )
         }
     }
