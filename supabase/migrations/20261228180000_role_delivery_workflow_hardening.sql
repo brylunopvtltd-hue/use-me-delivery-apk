@@ -323,4 +323,240 @@ revoke all on function public.update_rider_delivery_status(uuid, text)
 grant execute on function public.update_rider_delivery_status(uuid, text)
   to authenticated;
 
+
+-- Reseller order creation is atomic: verify role/shop/product/stock, reserve
+-- stock, create the order, and create its line items in one transaction.
+create or replace function public.create_reseller_order(
+  p_shop_id uuid,
+  p_customer_name text,
+  p_customer_phone text,
+  p_delivery_address text,
+  p_notes text,
+  p_delivery_fee_lkr numeric,
+  p_items jsonb
+)
+returns public.orders
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  v_uid uuid := auth.uid();
+  v_role text := auth.jwt() -> 'app_metadata' ->> 'role';
+  v_order public.orders;
+  v_item jsonb;
+  v_product_id uuid;
+  v_quantity integer;
+  v_price numeric;
+  v_stock integer;
+  v_subtotal numeric := 0;
+begin
+  if v_uid is null
+     or v_role not in ('owner', 'reseller')
+     or not exists (
+       select 1 from public.profiles p
+       where p.id = v_uid and p.role = v_role and p.is_active = true
+     )
+  then
+    raise exception 'Only an active Reseller or Owner can submit marketplace orders';
+  end if;
+
+  if p_shop_id is null
+     or pg_catalog.btrim(pg_catalog.coalesce(p_customer_name, '')) = ''
+     or pg_catalog.btrim(pg_catalog.coalesce(p_customer_phone, '')) = ''
+     or pg_catalog.btrim(pg_catalog.coalesce(p_delivery_address, '')) = ''
+     or p_delivery_fee_lkr is null
+     or p_delivery_fee_lkr < 0
+  then
+    raise exception 'Complete the customer, delivery, and fee details';
+  end if;
+
+  if p_items is null
+     or pg_catalog.jsonb_typeof(p_items) <> 'array'
+     or pg_catalog.jsonb_array_length(p_items) = 0
+  then
+    raise exception 'Add at least one product to the order';
+  end if;
+
+  if exists (
+    select 1
+    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+    where (e.value ->> 'product_id') is null
+       or (e.value ->> 'quantity') !~ '^[1-9][0-9]*
+  ) then
+    raise exception 'Each order item needs a valid product and positive quantity';
+  end if;
+
+  if (
+    select pg_catalog.count(*)
+    from pg_catalog.jsonb_array_elements(p_items)
+  ) <> (
+    select pg_catalog.count(distinct e.value ->> 'product_id')
+    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+  ) then
+    raise exception 'Each product may appear only once in an order';
+  end if;
+
+  if not exists (
+    select 1 from public.shops s
+    where s.id = p_shop_id and s.status = 'approved'
+  ) then
+    raise exception 'This shop is not approved for marketplace orders';
+  end if;
+
+  -- Stable lock order avoids deadlocks when orders contain multiple products.
+  for v_item in
+    select e.value
+    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+    order by e.value ->> 'product_id'
+  loop
+    v_product_id := (v_item ->> 'product_id')::uuid;
+    v_quantity := (v_item ->> 'quantity')::integer;
+
+    select p.price_lkr, p.stock
+      into v_price, v_stock
+    from public.products p
+    where p.id = v_product_id
+      and p.shop_id = p_shop_id
+      and p.status = 'active'
+    for update;
+
+    if not found then
+      raise exception 'A selected product is no longer available';
+    end if;
+
+    if v_stock < v_quantity then
+      raise exception 'Insufficient stock for a selected product';
+    end if;
+
+    update public.products
+       set stock = stock - v_quantity,
+           status = case when stock - v_quantity = 0
+                         then 'out_of_stock' else 'active' end
+     where id = v_product_id;
+
+    v_subtotal := v_subtotal + (v_price * v_quantity);
+  end loop;
+
+  insert into public.orders (
+    reseller_id, shop_id, customer_name, customer_phone, delivery_address,
+    notes, status, subtotal_lkr, delivery_fee_lkr, commission_lkr
+  )
+  values (
+    v_uid, p_shop_id, pg_catalog.btrim(p_customer_name),
+    pg_catalog.btrim(p_customer_phone), pg_catalog.btrim(p_delivery_address),
+    pg_catalog.coalesce(p_notes, ''), 'submitted', v_subtotal,
+    p_delivery_fee_lkr, 0
+  )
+  returning * into v_order;
+
+  for v_item in
+    select e.value
+    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+    order by e.value ->> 'product_id'
+  loop
+    v_product_id := (v_item ->> 'product_id')::uuid;
+    v_quantity := (v_item ->> 'quantity')::integer;
+
+    select p.price_lkr into v_price
+    from public.products p
+    where p.id = v_product_id and p.shop_id = p_shop_id;
+
+    insert into public.order_items (order_id, product_id, quantity, unit_price_lkr)
+    values (v_order.id, v_product_id, v_quantity, v_price);
+  end loop;
+
+  return v_order;
+end;
+$;
+
+revoke all on function public.create_reseller_order(uuid, text, text, text, text, numeric, jsonb)
+  from public, anon;
+grant execute on function public.create_reseller_order(uuid, text, text, text, text, numeric, jsonb)
+  to authenticated;
+
+-- Staff advances submitted -> processing -> ready. The ready transition also
+-- creates the rider queue row. Owner may additionally cancel an uncompleted
+-- order; cancellation restores its reserved product stock exactly once.
+create or replace function public.staff_set_order_status(
+  p_order_id uuid,
+  p_new_status text
+)
+returns public.orders
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  v_uid uuid := auth.uid();
+  v_role text := auth.jwt() -> 'app_metadata' ->> 'role';
+  v_order public.orders;
+  v_item record;
+begin
+  if v_uid is null
+     or v_role not in ('owner', 'staff')
+     or not exists (
+       select 1 from public.profiles p
+       where p.id = v_uid and p.role = v_role and p.is_active = true
+     )
+  then
+    raise exception 'Only active Owner or Staff accounts can process orders';
+  end if;
+
+  select * into v_order
+  from public.orders o
+  where o.id = p_order_id
+  for update;
+
+  if not found then
+    raise exception 'Order was not found';
+  end if;
+
+  if v_role = 'staff' and not (
+    (v_order.status = 'submitted' and p_new_status = 'processing')
+    or (v_order.status = 'processing' and p_new_status = 'ready')
+  ) then
+    raise exception 'Staff may only advance submitted -> processing -> ready';
+  end if;
+
+  if v_role = 'owner' and not (
+    (v_order.status = 'submitted' and p_new_status in ('processing', 'cancelled'))
+    or (v_order.status = 'processing' and p_new_status in ('ready', 'cancelled'))
+    or (v_order.status = 'ready' and p_new_status = 'cancelled')
+  ) then
+    raise exception 'This Owner order transition is not allowed';
+  end if;
+
+  if p_new_status = 'ready' then
+    insert into public.delivery_jobs (order_id, status)
+    values (v_order.id, 'waiting')
+    on conflict (order_id) do nothing;
+  elsif p_new_status = 'cancelled' then
+    for v_item in
+      select oi.product_id, oi.quantity
+      from public.order_items oi
+      where oi.order_id = v_order.id
+    loop
+      update public.products
+         set stock = stock + v_item.quantity,
+             status = 'active'
+       where id = v_item.product_id;
+    end loop;
+  end if;
+
+  update public.orders
+     set status = p_new_status,
+         updated_at = pg_catalog.now()
+   where id = v_order.id
+  returning * into v_order;
+
+  return v_order;
+end;
+$;
+
+revoke all on function public.staff_set_order_status(uuid, text)
+  from public, anon;
+grant execute on function public.staff_set_order_status(uuid, text)
+  to authenticated;
+
 commit;
