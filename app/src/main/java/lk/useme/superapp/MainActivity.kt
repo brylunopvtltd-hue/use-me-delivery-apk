@@ -202,11 +202,24 @@ private fun SignInScreen(onSignedIn: (SignedInUser) -> Unit) {
                     )
                 }
                 TextButton(
-                    onClick = { message = "Contact the USE ME Owner to receive or reset your account access." },
+                    onClick = {
+                        isLoading = true
+                        message = null
+                        scope.launch {
+                            try {
+                                AuthRepository.sendPasswordReset(email)
+                                message = "If this account exists, a password reset email has been requested. Check your inbox and spam folder."
+                            } catch (error: Exception) {
+                                message = error.message ?: "Unable to request a password reset."
+                            } finally {
+                                isLoading = false
+                            }
+                        }
+                    },
                     modifier = Modifier.align(Alignment.CenterHorizontally),
-                    enabled = !isLoading
+                    enabled = !isLoading && email.contains("@")
                 ) {
-                    Text("Need access? Contact the Owner")
+                    Text("Forgot password? Send reset email")
                 }
             }
         }
