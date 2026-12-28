@@ -21,7 +21,7 @@ is a review artifact only. It has **not** been applied to any Supabase project.
 - Remove broad direct rider updates to jobs and orders.
 - Claim delivery jobs atomically, so only one rider can claim a waiting job.
 - Permit rider status transitions only for the rider's own job: accepted -> picked_up -> delivered, with an 8-digit customer OTP required for completion.
-- Generate delivery OTPs using cryptographic randomness, store only a password-hash-derived value, and show the plaintext code only to the order creator once.
+- Generate delivery OTPs using cryptographic randomness, store only a password-hash-derived value, show the plaintext code only to the order creator once, and lock verification for 15 minutes after five incorrect attempts.
 - Create reseller orders atomically, validate approved shop/product/stock, reserve stock, and create line items.
 - Let Staff move orders submitted -> processing -> ready; creating a waiting rider job is part of the same transaction.
 - Let Owner cancel an uncompleted order and restore its reserved stock.
@@ -51,7 +51,7 @@ is a review artifact only. It has **not** been applied to any Supabase project.
 17. Staff cannot skip processing stages or cancel orders through the staff RPC.
 18. Marking an order ready creates exactly one waiting delivery job.
 19. Product image records must reference the authenticated uploader's shop-scoped storage path.
-20. An incorrect delivery OTP cannot complete a job; a correct 8-digit OTP completes only the assigned rider's picked-up job.
+20. An incorrect delivery OTP cannot complete a job; five incorrect attempts trigger a 15-minute lockout; a correct 8-digit OTP completes only the assigned rider's picked-up job.
 21. The plaintext delivery OTP is not stored in the database or exposed in staff/rider list queries.
 22. Audit entries omit customer names, phone numbers, delivery addresses, passwords, and auth tokens.
 23. Storage bucket and object policies are independently audited before product photo upload is enabled.
