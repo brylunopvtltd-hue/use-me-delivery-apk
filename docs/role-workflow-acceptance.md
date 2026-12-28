@@ -20,7 +20,11 @@ is a review artifact only. It has **not** been applied to any Supabase project.
 - Remove broad direct rider updates to jobs and orders.
 - Claim delivery jobs atomically, so only one rider can claim a waiting job.
 - Permit rider status transitions only for the rider's own job: accepted -> picked_up -> delivered.
+- Create reseller orders atomically, validate approved shop/product/stock, reserve stock, and create line items.
+- Let Staff move orders submitted -> processing -> ready; creating a waiting rider job is part of the same transaction.
+- Let Owner cancel an uncompleted order and restore its reserved stock.
 - Permit Owner order creation, order-item creation, and Owner/Staff delivery-job creation.
+- Connect native Reseller, Staff, and Rider screens to the corresponding secure RPC workflows.
 
 ## Required database tests before any production application
 
@@ -36,15 +40,21 @@ is a review artifact only. It has **not** been applied to any Supabase project.
 10. Rider transitions are limited to accepted -> picked_up -> delivered.
 11. Owner can perform Owner, Shop Owner, Reseller, Staff, and Rider workflows.
 12. Anonymous users cannot read or mutate private business data.
-13. Storage bucket and object policies are independently audited before product photo upload is enabled.
+13. Order creation rejects inactive products, unapproved shops, duplicate product lines, and insufficient stock.
+14. A failed order submission rolls back stock reservations and order records.
+15. Cancelling an eligible order restores reserved stock exactly once and removes an unclaimed waiting job.
+16. Staff cannot skip processing stages or cancel orders through the staff RPC.
+17. Marking an order ready creates exactly one waiting delivery job.
+18. Storage bucket and object policies are independently audited before product photo upload is enabled.
 
 ## App-level release gates
 
 - Login, forgot-password, recovery callback, and new-password login all work.
 - OAuth is not shown as enabled until Supabase Google provider and Android OAuth configuration are completed and tested.
-- All five role dashboards expose real actions, not placeholder/read-only lists.
+- Shop Owner can manage their shop/products; Reseller can create customer orders; Staff can process orders; Rider can claim and update assigned deliveries; Owner can access all role workflows.
 - All writes show loading, success, and actionable error states; no success message before backend confirmation.
-- Owner can inspect users, shops, products, orders, delivery, commissions, audit events, and reports.
+- Owner can inspect and manage users, shops, products, orders, delivery, commissions, audit events, and reports.
+- Commission calculation and ledger settlement remain blocked until the Owner's commission-rate policy is defined; no rate is invented.
 - No sample/demo records are created.
 - Android debug build, unit tests, static checks, and F-Droid dependency/license checks pass.
 - A final release-signed APK is built only after signing-key ownership and release configuration are verified.
