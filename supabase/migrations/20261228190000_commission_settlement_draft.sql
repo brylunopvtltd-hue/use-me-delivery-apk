@@ -489,7 +489,7 @@ begin
       v_platform_adjustment := round(v_allocation.platform_fee_lkr * v_ratio, 2);
       v_shop_adjustment := round(v_allocation.shop_owner_proceeds_lkr * v_ratio, 2);
 
-      insert into public.settlement_ledger(
+      insert into public.settlement_ledger as existing(
         allocation_id, beneficiary_type, beneficiary_id, amount_lkr, entry_type
       ) values
         (v_allocation.id, 'reseller', v_allocation.reseller_id, -v_reseller_adjustment, 'refund_adjustment'),
@@ -498,7 +498,7 @@ begin
           (select s.owner_id from public.shops s where s.id = v_allocation.shop_id),
           -v_shop_adjustment, 'refund_adjustment')
       on conflict (allocation_id, beneficiary_type, entry_type)
-      do update set amount_lkr = public.settlement_ledger.amount_lkr + excluded.amount_lkr;
+      do update set amount_lkr = existing.amount_lkr + excluded.amount_lkr;
     end if;
   end if;
 
