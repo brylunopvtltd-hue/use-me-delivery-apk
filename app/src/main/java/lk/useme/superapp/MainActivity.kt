@@ -177,7 +177,19 @@ private fun SignInScreen(onSignedIn: (SignedInUser) -> Unit) {
     var password by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
+    var showSignUp by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    if (showSignUp) {
+        TeamSignupScreen(
+            onBack = { showSignUp = false },
+            onComplete = { result ->
+                showSignUp = false
+                message = result
+            }
+        )
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -308,6 +320,13 @@ private fun SignInScreen(onSignedIn: (SignedInUser) -> Unit) {
                 ) {
                     Text("Forgot password? Send reset email")
                 }
+                TextButton(
+                    onClick = { showSignUp = true; message = null },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    enabled = !isLoading
+                ) {
+                    Text("Create a team account")
+                }
             }
         }
         Spacer(modifier = Modifier.height(24.dp))
@@ -316,6 +335,92 @@ private fun SignInScreen(onSignedIn: (SignedInUser) -> Unit) {
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun TeamSignupScreen(
+    onBack: () -> Unit,
+    onComplete: (String) -> Unit
+) {
+    var fullName by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var selectedRole by remember { mutableStateOf("reseller") }
+    var roleMenuExpanded by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val roles = listOf("shop_owner", "reseller", "staff", "rider")
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_useme_mark),
+            contentDescription = "USE ME logo",
+            modifier = Modifier.size(88.dp)
+        )
+        Text("Request a team account", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(
+            "Your requested role is only a preference. Your account stays inactive until the USE ME Owner approves it.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(fullName, { fullName = it }, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !loading)
+                OutlinedTextField(phone, { phone = it }, label = { Text("Phone number") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !loading, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                OutlinedTextField(email, { email = it }, label = { Text("Email address") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !loading, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                Text("Requested portal role", style = MaterialTheme.typography.labelLarge)
+                TextButton(onClick = { roleMenuExpanded = true }, enabled = !loading) {
+                    Text(selectedRole.replace("_", " "))
+                }
+                DropdownMenu(expanded = roleMenuExpanded, onDismissRequest = { roleMenuExpanded = false }) {
+                    roles.forEach { role ->
+                        DropdownMenuItem(
+                            text = { Text(role.replace("_", " ")) },
+                            onClick = { selectedRole = role; roleMenuExpanded = false }
+                        )
+                    }
+                }
+                OutlinedTextField(password, { password = it }, label = { Text("Password (8+ characters)") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !loading, visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(confirmPassword, { confirmPassword = it }, label = { Text("Confirm password") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !loading, visualTransformation = PasswordVisualTransformation())
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                Button(
+                    onClick = {
+                        if (password != confirmPassword) {
+                            error = "The passwords do not match."
+                        } else {
+                            loading = true
+                            error = null
+                            scope.launch {
+                                try {
+                                    AuthRepository.signUp(fullName, phone, email, password, selectedRole)
+                                    password = ""
+                                    confirmPassword = ""
+                                    onComplete("Account request submitted. Check your email if confirmation is required. Your account will remain inactive until the Owner approves the requested role.")
+                                } catch (e: Exception) {
+                                    error = e.message ?: "Unable to submit the account request."
+                                } finally {
+                                    loading = false
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !loading && fullName.isNotBlank() && email.contains("@") && password.length >= 8 && confirmPassword.isNotBlank()
+                ) {
+                    if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Text("Submit account request")
+                }
+            }
+        }
+        TextButton(onClick = onBack, enabled = !loading) { Text("Back to sign in") }
     }
 }
 
