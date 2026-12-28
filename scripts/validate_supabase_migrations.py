@@ -47,6 +47,7 @@ def main() -> int:
             "product gallery table": "create table if not exists public.product_images",
             "product image bucket": "'useme-products'",
             "storage upload policy": 'create policy "USE ME product image upload"',
+            "qualified storage object path": "storage.foldername(storage.objects.name)",
             "hashed delivery OTP": "extensions.crypt(v_delivery_otp, extensions.gen_salt('bf'))",
             "private OTP storage": "create table if not exists public.order_delivery_secrets",
             "private OTP table access revoked": "revoke all on table public.order_delivery_secrets from public, anon, authenticated",
