@@ -100,7 +100,7 @@ object OwnerManagementRepository {
                 token,
                 JSONObject()
                     .put("stock", stock)
-                    .put("status", if (stock == 0) "out_of_stock" else "active")
+                    .put("status", if (product.status == "archived") "archived" else if (stock == 0) "out_of_stock" else "active")
             )
         }
 
