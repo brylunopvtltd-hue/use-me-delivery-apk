@@ -415,7 +415,7 @@ returns public.orders
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_role text := auth.jwt() -> 'app_metadata' ->> 'role';
@@ -544,7 +544,7 @@ begin
 
   return v_order;
 end;
-$;
+$$;
 
 revoke all on function public.create_reseller_order(uuid, text, text, text, text, numeric, jsonb)
   from public, anon;
@@ -562,7 +562,7 @@ returns public.orders
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   v_uid uuid := auth.uid();
   v_role text := auth.jwt() -> 'app_metadata' ->> 'role';
@@ -633,7 +633,7 @@ begin
 
   return v_order;
 end;
-$;
+$$;
 
 revoke all on function public.staff_set_order_status(uuid, text)
   from public, anon;
