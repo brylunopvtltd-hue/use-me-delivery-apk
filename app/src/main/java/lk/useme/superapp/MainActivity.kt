@@ -465,6 +465,7 @@ private fun OwnerTeamSection(user: SignedInUser) {
     var members by remember { mutableStateOf<List<TeamMember>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var busyMemberId by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -506,6 +507,11 @@ private fun OwnerTeamSection(user: SignedInUser) {
                 Text(message, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
             }
         }
+        notice?.let { message ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Text(message, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
         if (!loading && error == null && members.isEmpty()) {
             Text("No team accounts are available.")
         }
@@ -520,6 +526,7 @@ private fun OwnerTeamSection(user: SignedInUser) {
                     scope.launch {
                         try {
                             OwnerTeamRepository.approve(member.id, role, user.accessToken)
+                            notice = "Account access updated. The team member must sign in again to refresh their permissions."
                             refresh += 1
                         } catch (e: Exception) {
                             error = e.message ?: "Could not update this team account."
