@@ -1,0 +1,50 @@
+# USE ME completion — phase 1 security and workflow acceptance
+
+This checklist is the release gate for the native Android app and candidate Supabase project.
+The migration in `supabase/migrations/20261228180000_role_delivery_workflow_hardening.sql`
+is a review artifact only. It has **not** been applied to any Supabase project.
+
+## Zero-cost safety rules
+
+- Do not create a paid Supabase branch.
+- Do not apply migrations to the live candidate or legacy project without explicit Owner approval.
+- Do not commit passwords, access tokens, service-role keys, OAuth secrets, or personal test-account data.
+- Do not create demo business records in the live project.
+- Build and test in GitHub Actions; use disposable local/test fixtures for database tests.
+
+## Phase 1 implementation scope
+
+- Ignore user-editable signup role metadata; new non-owner users are inactive pending accounts.
+- Allow an active Owner to approve a profile and assign one of the four team roles.
+- Correct catalogue visibility: resellers/riders see active products only from approved shops.
+- Remove broad direct rider updates to jobs and orders.
+- Claim delivery jobs atomically, so only one rider can claim a waiting job.
+- Permit rider status transitions only for the rider's own job: accepted -> picked_up -> delivered.
+- Permit Owner order creation, order-item creation, and Owner/Staff delivery-job creation.
+
+## Required database tests before any production application
+
+1. New signup with requested_role=owner/staff/rider/shop_owner remains inactive and receives no elevated role.
+2. Only an active Owner can approve another profile.
+3. An Owner cannot accidentally disable or demote their own profile through the approval RPC.
+4. Reseller sees only active products belonging to approved shops.
+5. Shop Owner sees and manages only their own shop and products.
+6. Rider A cannot claim a job already claimed by Rider B.
+7. Two concurrent claims for the same job produce exactly one success.
+8. Failed order assignment rolls back the delivery-job claim.
+9. Rider A cannot update Rider B's job or order.
+10. Rider transitions are limited to accepted -> picked_up -> delivered.
+11. Owner can perform Owner, Shop Owner, Reseller, Staff, and Rider workflows.
+12. Anonymous users cannot read or mutate private business data.
+13. Storage bucket and object policies are independently audited before product photo upload is enabled.
+
+## App-level release gates
+
+- Login, forgot-password, recovery callback, and new-password login all work.
+- OAuth is not shown as enabled until Supabase Google provider and Android OAuth configuration are completed and tested.
+- All five role dashboards expose real actions, not placeholder/read-only lists.
+- All writes show loading, success, and actionable error states; no success message before backend confirmation.
+- Owner can inspect users, shops, products, orders, delivery, commissions, audit events, and reports.
+- No sample/demo records are created.
+- Android debug build, unit tests, static checks, and F-Droid dependency/license checks pass.
+- A final release-signed APK is built only after signing-key ownership and release configuration are verified.
