@@ -41,6 +41,13 @@ data class ResellerOrderRecord(
     val createdAt: String
 )
 
+data class WorkHistoryRecord(
+    val action: String,
+    val entityType: String,
+    val detail: String,
+    val createdAt: String
+)
+
 data class CommissionRecord(
     val id: String,
     val orderCode: String,
@@ -155,6 +162,28 @@ object RoleWorkflowRepository {
                     subtotalLkr = row.optString("subtotal_lkr"),
                     deliveryFeeLkr = row.optString("delivery_fee_lkr"),
                     commissionLkr = row.optString("commission_lkr"),
+                    createdAt = row.optString("created_at")
+                )
+            }
+        }
+
+    suspend fun loadWorkHistory(userId: String, token: String): List<WorkHistoryRecord> =
+        withContext(Dispatchers.IO) {
+            val rows = request(
+                "GET",
+                "activity_logs?select=action,entity_type,details,created_at&actor_id=eq.$userId&order=created_at.desc&limit=100",
+                token
+            ) as JSONArray
+            (0 until rows.length()).map { index ->
+                val row = rows.getJSONObject(index)
+                val details = row.optJSONObject("details") ?: JSONObject()
+                val detail = details.optString("order_code")
+                    .ifBlank { details.optString("status") }
+                    .ifBlank { details.optString("role") }
+                WorkHistoryRecord(
+                    action = row.optString("action"),
+                    entityType = row.optString("entity_type"),
+                    detail = detail,
                     createdAt = row.optString("created_at")
                 )
             }
