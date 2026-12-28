@@ -156,7 +156,7 @@ end
 $$;
 
 -- Duplicate product lines are rejected without reserving any stock.
-do $
+do $$
 begin
   begin
     perform public.create_reseller_order(
@@ -287,7 +287,7 @@ select (
 ) as delivery_ok \gset
 select set_config('test.delivery_ok', :'delivery_ok', false);
 
-do $
+do $$
 begin
   if current_setting('test.delivery_ok') <> 'true' then
     raise exception 'Correct customer OTP did not complete delivery';
