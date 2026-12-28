@@ -264,6 +264,10 @@ fun StaffPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                     Text(order.orderCode, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(order.customerName + " • " + order.customerPhone)
                     Text(order.deliveryAddress, style = MaterialTheme.typography.bodySmall)
+                    if (order.items.isNotEmpty()) {
+                        Text("Items to pack", fontWeight = FontWeight.SemiBold)
+                        order.items.forEach { item -> Text("• " + item, style = MaterialTheme.typography.bodySmall) }
+                    }
                     Text("Products: LKR ${order.subtotalLkr}  •  Delivery: LKR ${order.deliveryFeeLkr}")
                     Text("Status: " + order.status.uppercase(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                     val next = if (order.status == "submitted") "processing" else "ready"
