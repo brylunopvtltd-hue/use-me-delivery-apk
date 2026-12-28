@@ -60,6 +60,12 @@ jobs:
         run: |
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/migrations/20261228190000_commission_settlement_draft.sql
 
+      - name: Apply manual settlement approval migration to disposable database
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/migrations/20261228200000_manual_settlement_approval.sql
+
       - name: Exercise signup, approval, order, stock, rider OTP, storage and commission workflows
         env:
           PGPASSWORD: postgres
