@@ -69,7 +69,7 @@ fun CommissionSettingsScreen(onBack: () -> Unit) {
                 Text("Third-party Shop products", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 RateField("Reseller commission (%)", thirdPartyReseller) { thirdPartyReseller = it }
                 RateField("USE ME platform fee (%)", platformFee) { platformFee = it }
-                Text("Shop Owner share: ${(BigDecimal(100) - thirdTotal).setScale(2, RoundingMode.HALF_UP)}%", fontWeight = FontWeight.SemiBold)
+                Text("Shop Owner share: ${(BigDecimal(100) - thirdPartyTotal).setScale(2, RoundingMode.HALF_UP)}%", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 Text("Example sale amount (LKR)", style = MaterialTheme.typography.labelLarge)
                 OutlinedTextField(value = sampleSale, onValueChange = { sampleSale = it }, modifier = Modifier.fillMaxWidth(), singleLine = true)
