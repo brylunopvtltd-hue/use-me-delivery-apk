@@ -4,6 +4,8 @@
 
 begin;
 
+alter table public.profiles add column if not exists requested_role text;
+
 -- Signup metadata is user-editable. New non-owner accounts therefore receive
 -- a safe inactive reseller profile until an authenticated Owner approves them.
 create or replace function public.useme_handle_new_auth_user()
@@ -14,14 +16,20 @@ set search_path = ''
 as $$
 declare
   assigned_role text;
+  requested_role text;
   active_state boolean;
 begin
   if pg_catalog.lower(COALESCE(new.email, '')) =
      pg_catalog.lower('Bryluno.pvt.ltd@gmail.com') then
     assigned_role := 'owner';
+    requested_role := null;
     active_state := true;
   else
     assigned_role := 'reseller';
+    requested_role := new.raw_user_meta_data ->> 'requested_role';
+    if requested_role not in ('shop_owner', 'reseller', 'staff', 'rider') then
+      requested_role := null;
+    end if;
     active_state := false;
   end if;
 
@@ -31,18 +39,20 @@ begin
        || pg_catalog.jsonb_build_object('role', assigned_role)
    where id = new.id;
 
-  insert into public.profiles (id, full_name, phone, role, is_active)
+  insert into public.profiles (id, full_name, phone, role, requested_role, is_active)
   values (
     new.id,
     COALESCE(new.raw_user_meta_data ->> 'full_name', ''),
     nullif(new.raw_user_meta_data ->> 'phone', ''),
     assigned_role,
+    requested_role,
     active_state
   )
   on conflict (id) do update
     set full_name = excluded.full_name,
         phone = excluded.phone,
         role = excluded.role,
+        requested_role = excluded.requested_role,
         is_active = excluded.is_active;
 
   return new;
@@ -248,6 +258,7 @@ begin
 
   update public.profiles
      set role = p_role,
+         requested_role = null,
          is_active = p_is_active
    where id = p_user_id
   returning * into v_profile;
