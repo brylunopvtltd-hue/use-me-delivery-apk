@@ -21,6 +21,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -353,6 +355,8 @@ private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit) {
             }
         }
 
+        OwnerTeamSection(user = user)
+
         Text(
             "Next modules: Orders • Shops • Products • People & Permissions • Finance • Delivery • Reports",
             style = MaterialTheme.typography.bodySmall,
@@ -419,5 +423,146 @@ private fun RolePortalPlaceholder(user: SignedInUser, onSignOut: () -> Unit) {
         )
         Spacer(modifier = Modifier.height(20.dp))
         TextButton(onClick = onSignOut) { Text("Sign out") }
+    }
+}
+
+
+@Composable
+private fun OwnerTeamSection(user: SignedInUser) {
+    var members by remember { mutableStateOf<List<TeamMember>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busyMemberId by remember { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(user.accessToken, refresh) {
+        loading = true
+        error = null
+        try {
+            members = OwnerTeamRepository.load(user.accessToken)
+        } catch (e: Exception) {
+            error = e.message ?: "Unable to load team accounts."
+        } finally {
+            loading = false
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Users & permissions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            TextButton(onClick = { refresh += 1 }, enabled = !loading) { Text("Refresh") }
+        }
+        Text(
+            "Review team accounts and assign their approved portal role. New signups stay inactive until Owner approval.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (loading) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp))
+                Text("  Loading team accounts…")
+            }
+        }
+        error?.let { message ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Text(message, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+        if (!loading && error == null && members.isEmpty()) {
+            Text("No team accounts are available.")
+        }
+        members.forEach { member ->
+            TeamMemberCard(
+                member = member,
+                currentUserId = user.userId,
+                busy = busyMemberId == member.id,
+                onApprove = { role ->
+                    busyMemberId = member.id
+                    error = null
+                    scope.launch {
+                        try {
+                            OwnerTeamRepository.approve(member.id, role, user.accessToken)
+                            refresh += 1
+                        } catch (e: Exception) {
+                            error = e.message ?: "Could not update this team account."
+                        } finally {
+                            busyMemberId = null
+                        }
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TeamMemberCard(
+    member: TeamMember,
+    currentUserId: String,
+    busy: Boolean,
+    onApprove: (String) -> Unit
+) {
+    var selectedRole by remember(member.id, member.role) {
+        mutableStateOf(member.role.takeIf { it in OwnerTeamRepository.TEAM_ROLES } ?: "reseller")
+    }
+    var roleMenuExpanded by remember { mutableStateOf(false) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                member.fullName.ifBlank { "USE ME team account" },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (member.phone.isNotBlank()) {
+                Text(member.phone, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(
+                "Role: " + member.role.replace("_", " ") +
+                    " • " + if (member.isActive) "ACTIVE" else "PENDING",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (member.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
+            if (member.id == currentUserId) {
+                Text("Current Owner account", style = MaterialTheme.typography.bodySmall)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { roleMenuExpanded = true }, enabled = !busy) {
+                        Text("Choose role: " + selectedRole.replace("_", " "))
+                    }
+                    DropdownMenu(
+                        expanded = roleMenuExpanded,
+                        onDismissRequest = { roleMenuExpanded = false }
+                    ) {
+                        OwnerTeamRepository.TEAM_ROLES.forEach { role ->
+                            DropdownMenuItem(
+                                text = { Text(role.replace("_", " ")) },
+                                onClick = {
+                                    selectedRole = role
+                                    roleMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+                Button(
+                    onClick = { onApprove(selectedRole) },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Text(if (member.isActive) "Save role & access" else "Approve account")
+                }
+            }
+        }
     }
 }
