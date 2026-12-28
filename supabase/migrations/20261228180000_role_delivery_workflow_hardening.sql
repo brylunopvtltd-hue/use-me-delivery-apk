@@ -328,6 +328,14 @@ grant execute on function public.claim_delivery_job(uuid) to authenticated;
 
 -- Rider status changes are limited to their own accepted job and valid
 -- accepted -> picked_up -> delivered transitions.
+create table if not exists public.order_delivery_secrets (
+  order_id uuid primary key references public.orders(id) on delete cascade,
+  otp_hash text not null,
+  created_at timestamptz not null default now()
+);
+alter table public.order_delivery_secrets enable row level security;
+revoke all on table public.order_delivery_secrets from public, anon, authenticated;
+
 create or replace function public.update_rider_delivery_status(
   p_job_id uuid,
   p_new_status text,
@@ -418,14 +426,6 @@ revoke all on function public.update_rider_delivery_status(uuid, text, text)
 grant execute on function public.update_rider_delivery_status(uuid, text, text)
   to authenticated;
 
-
-create table if not exists public.order_delivery_secrets (
-  order_id uuid primary key references public.orders(id) on delete cascade,
-  otp_hash text not null,
-  created_at timestamptz not null default now()
-);
-alter table public.order_delivery_secrets enable row level security;
-revoke all on table public.order_delivery_secrets from public, anon, authenticated;
 
 -- Reseller order creation is atomic: verify role/shop/product/stock, reserve
 -- stock, create the order, and create its line items in one transaction.
