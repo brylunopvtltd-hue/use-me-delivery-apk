@@ -19,7 +19,7 @@ The Owner remains the real actor when operating another role's workflow. These a
 - No Google Play Services, Firebase, proprietary analytics, advertising SDKs or embedded third-party API secrets.
 - Supabase password sign-in is implemented through HTTPS Auth and the signed-in user's own `profiles` row is checked before a role portal can open. The app verifies the signed JWT `app_metadata.role` against the active profile role.
 - No self-registration is exposed in the app. Accounts must be provisioned and approved by the Owner.
-- Access and refresh tokens are currently kept in process memory only, not written to disk; closing the app requires signing in again. A reviewed Android Keystore-backed session store is a later task.
+- The initial sign-in check does not persist access or refresh tokens. Protected data operations, token refresh, and a secure session lifecycle are not implemented yet; the current role screen is only a verified-access placeholder.
 - The app must not contain service-role keys or Cloudflare secrets.
 - Network traffic must use HTTPS. Cleartext traffic is disabled.
 - No demo business records or fake dashboard metrics.
