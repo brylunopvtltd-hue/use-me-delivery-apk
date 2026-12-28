@@ -88,7 +88,7 @@ begin
      or not exists (select 1 from public.profiles p
                     where p.id = v_actor and p.role = 'owner' and p.is_active)
   then raise exception 'Only an active Owner can record settlement payment'; end if;
-  if p_payout_method not in ('bank_transfer','cash','mobile_wallet','other') then
+  if p_payout_method is null or p_payout_method not in ('bank_transfer','cash','mobile_wallet','other') then
     raise exception 'Select a supported payout method';
   end if;
   if length(v_reference) < 3 or length(v_reference) > 120 then
