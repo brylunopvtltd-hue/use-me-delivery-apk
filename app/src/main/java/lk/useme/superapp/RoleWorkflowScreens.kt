@@ -123,15 +123,15 @@ fun ResellerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                         onClick = {
                             val shareText = buildString {
                                 append(product.name)
-                                append("\\nShop: ")
+                                append("\nShop: ")
                                 append(product.shopName)
-                                append("\\nPrice: LKR ")
+                                append("\nPrice: LKR ")
                                 append(product.priceLkr)
                                 if (product.description.isNotBlank()) {
-                                    append("\\n")
+                                    append("\n")
                                     append(product.description)
                                 }
-                                append("\\nAvailable through USE ME")
+                                append("\nAvailable through USE ME")
                             }
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
