@@ -146,14 +146,18 @@ private fun UseMeApp() {
 private fun OwnerWorkspace(user: SignedInUser, onSignOut: () -> Unit) {
     var selectedPortal by remember { mutableStateOf<String?>(null) }
     var showCommissionSettings by remember { mutableStateOf(false) }
-    if (showCommissionSettings) {
+    var showOwnerFinance by remember { mutableStateOf(false) }
+    if (showOwnerFinance) {
+        OwnerFinanceScreen(user = user, onBack = { showOwnerFinance = false })
+    } else if (showCommissionSettings) {
         CommissionSettingsScreen(onBack = { showCommissionSettings = false })
     } else if (selectedPortal == null) {
         OwnerDashboard(
             user = user,
             onSignOut = onSignOut,
             onOpenPortal = { selectedPortal = it },
-            onOpenCommissionSettings = { showCommissionSettings = true }
+            onOpenCommissionSettings = { showCommissionSettings = true },
+            onOpenFinance = { showOwnerFinance = true }
         )
     } else {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -429,7 +433,7 @@ private fun TeamSignupScreen(
 }
 
 @Composable
-private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit, onOpenPortal: (String) -> Unit, onOpenCommissionSettings: () -> Unit) {
+private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit, onOpenPortal: (String) -> Unit, onOpenCommissionSettings: () -> Unit, onOpenFinance: () -> Unit) {
     var overview by remember { mutableStateOf<OwnerOverview?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -563,6 +567,21 @@ private fun OwnerDashboard(user: SignedInUser, onSignOut: () -> Unit, onOpenPort
                 Spacer(modifier = Modifier.height(10.dp))
                 Button(onClick = onOpenCommissionSettings, modifier = Modifier.fillMaxWidth()) {
                     Text("Open draft configuration")
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Text("Owner Finance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("View delivered-order allocations, reseller commissions, platform fees, shop proceeds and weekly settlement batches.", style = MaterialTheme.typography.bodySmall)
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(onClick = onOpenFinance, modifier = Modifier.fillMaxWidth()) {
+                    Text("Open Finance Dashboard")
                 }
             }
         }
