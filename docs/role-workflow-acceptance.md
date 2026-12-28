@@ -35,26 +35,26 @@ is a review artifact only. It has **not** been applied to any Supabase project.
 1. New signup with requested_role=owner/staff/rider/shop_owner remains inactive and receives no elevated role.
 2. Relaunch restores a valid session, rotates the refresh token, and sign-out clears encrypted session data.
 3. Only an active Owner can approve another profile.
-3. An Owner cannot accidentally disable or demote their own profile through the approval RPC.
-4. Reseller sees only active products belonging to approved shops.
-5. Shop Owner sees and manages only their own shop and products.
-6. Rider A cannot claim a job already claimed by Rider B.
-7. Two concurrent claims for the same job produce exactly one success.
-8. Failed order assignment rolls back the delivery-job claim.
-9. Rider A cannot update Rider B's job or order.
-10. Rider transitions are limited to accepted -> picked_up -> delivered.
-11. Owner can perform Owner, Shop Owner, Reseller, Staff, and Rider workflows.
-12. Anonymous users cannot read or mutate private business data.
-13. Order creation rejects inactive products, unapproved shops, duplicate product lines, and insufficient stock.
-14. A failed order submission rolls back stock reservations and order records.
-15. Cancelling an eligible order restores reserved stock exactly once and removes an unclaimed waiting job.
-16. Staff cannot skip processing stages or cancel orders through the staff RPC.
-17. Marking an order ready creates exactly one waiting delivery job.
-18. Product image records must reference the authenticated uploader's shop-scoped storage path.
-19. An incorrect delivery OTP cannot complete a job; a correct 8-digit OTP completes only the assigned rider's picked-up job.
-20. The plaintext delivery OTP is not stored in the database or exposed in staff/rider list queries.
-21. Audit entries omit customer names, phone numbers, delivery addresses, passwords, and auth tokens.
-22. Storage bucket and object policies are independently audited before product photo upload is enabled.
+4. An Owner cannot accidentally disable or demote their own profile through the approval RPC.
+5. Reseller sees only active products belonging to approved shops.
+6. Shop Owner sees and manages only their own shop and products.
+7. Rider A cannot claim a job already claimed by Rider B.
+8. Two concurrent claims for the same job produce exactly one success.
+9. Failed order assignment rolls back the delivery-job claim.
+10. Rider A cannot update Rider B's job or order.
+11. Rider transitions are limited to accepted -> picked_up -> delivered.
+12. Owner can perform Owner, Shop Owner, Reseller, Staff, and Rider workflows.
+13. Anonymous users cannot read or mutate private business data.
+14. Order creation rejects inactive products, unapproved shops, duplicate product lines, and insufficient stock.
+15. A failed order submission rolls back stock reservations and order records.
+16. Cancelling an eligible order restores reserved stock exactly once and removes an unclaimed waiting job.
+17. Staff cannot skip processing stages or cancel orders through the staff RPC.
+18. Marking an order ready creates exactly one waiting delivery job.
+19. Product image records must reference the authenticated uploader's shop-scoped storage path.
+20. An incorrect delivery OTP cannot complete a job; a correct 8-digit OTP completes only the assigned rider's picked-up job.
+21. The plaintext delivery OTP is not stored in the database or exposed in staff/rider list queries.
+22. Audit entries omit customer names, phone numbers, delivery addresses, passwords, and auth tokens.
+23. Storage bucket and object policies are independently audited before product photo upload is enabled.
 
 ## App-level release gates
 
