@@ -28,6 +28,7 @@ def main() -> int:
         sql = target.read_text(encoding="utf-8")
         required = {
             "safe signup role": "assigned_role := 'reseller';",
+            "requested role separated from trusted role": "add column if not exists requested_role text",
             "inactive signup": "active_state := false;",
             "catalogue shop approval": "s.status = 'approved'",
             "atomic rider claim": "create or replace function public.claim_delivery_job",
