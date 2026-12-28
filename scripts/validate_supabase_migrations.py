@@ -38,6 +38,9 @@ def main() -> int:
             "rider order detail scope": 'create policy "orders read scoped"',
             "stock reservation": "set stock = stock - v_quantity",
             "stock restoration on cancellation": "set stock = stock + v_item.quantity",
+            "product gallery table": "create table if not exists public.product_images",
+            "product image bucket": "'useme-products'",
+            "storage upload policy": 'create policy "USE ME product image upload"',
             "no direct rider job update": 'drop policy if exists "rider accept or owner manage jobs"',
             "trigger RPC execution revoked": "revoke execute on function public.useme_handle_new_auth_user()",
         }
