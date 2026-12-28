@@ -149,9 +149,15 @@ fun ResellerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                                 error = "One order can contain products from one shop. Submit this cart before choosing another shop."
                             } else {
                                 val existing = cart.firstOrNull { it.product.id == product.id }
-                                cart = if (existing == null) cart + CartLine(product, 1)
-                                else cart.map { if (it.product.id == product.id) it.copy(quantity = it.quantity + 1) else it }
-                                notice = "${product.name} added to the order."
+                                if (existing == null) {
+                                    cart = cart + CartLine(product, 1)
+                                    notice = "${product.name} added to the order."
+                                } else if (existing.quantity < product.stock) {
+                                    cart = cart.map { if (it.product.id == product.id) it.copy(quantity = it.quantity + 1) else it }
+                                    notice = "${product.name} quantity increased."
+                                } else {
+                                    error = "Quantity cannot exceed available stock."
+                                }
                             }
                         },
                         enabled = product.stock > 0 && !busy
