@@ -106,7 +106,7 @@ object OwnerManagementRepository {
 
     suspend fun setProductStatus(product: ManagedProduct, status: String, token: String) =
         withContext(Dispatchers.IO) {
-            require(status in setOf("active", "archived", "draft"))
+            require(status in setOf("active", "archived", "draft", "out_of_stock"))
             require(status != "active" || product.stock > 0) {
                 "Add stock before making this product active."
             }
