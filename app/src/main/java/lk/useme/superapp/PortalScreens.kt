@@ -1,7 +1,7 @@
 package lk.useme.superapp
 
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -541,7 +541,7 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                 }) { Text("Cancel editing") }
             }
 
-            Text("Your products (" + workspace?.products?.size.orEmpty() + ")", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("Your products (" + (workspace?.products?.size ?: 0) + ")", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             if (workspace?.products.isNullOrEmpty()) {
                 Text("No products have been added yet.")
             }
