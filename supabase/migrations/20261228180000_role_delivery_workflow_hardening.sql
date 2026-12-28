@@ -16,7 +16,7 @@ declare
   assigned_role text;
   active_state boolean;
 begin
-  if pg_catalog.lower(pg_catalog.coalesce(new.email, '')) =
+  if pg_catalog.lower(COALESCE(new.email, '')) =
      pg_catalog.lower('Bryluno.pvt.ltd@gmail.com') then
     assigned_role := 'owner';
     active_state := true;
@@ -27,14 +27,14 @@ begin
 
   update auth.users
      set raw_app_meta_data =
-       pg_catalog.coalesce(raw_app_meta_data, '{}'::jsonb)
+       COALESCE(raw_app_meta_data, '{}'::jsonb)
        || pg_catalog.jsonb_build_object('role', assigned_role)
    where id = new.id;
 
   insert into public.profiles (id, full_name, phone, role, is_active)
   values (
     new.id,
-    pg_catalog.coalesce(new.raw_user_meta_data ->> 'full_name', ''),
+    COALESCE(new.raw_user_meta_data ->> 'full_name', ''),
     nullif(new.raw_user_meta_data ->> 'phone', ''),
     assigned_role,
     active_state
@@ -131,21 +131,9 @@ for update
 to authenticated
 using (
   (select auth.jwt() -> 'app_metadata' ->> 'role') in ('owner', 'staff')
-  or exists (
-    select 1
-    from public.shops s
-    where s.id = orders.shop_id
-      and s.owner_id = (select auth.uid())
-  )
 )
 with check (
   (select auth.jwt() -> 'app_metadata' ->> 'role') in ('owner', 'staff')
-  or exists (
-    select 1
-    from public.shops s
-    where s.id = orders.shop_id
-      and s.owner_id = (select auth.uid())
-  )
 );
 
 -- Owner approval is the only path that can assign a trusted team role.
@@ -177,13 +165,13 @@ begin
     raise exception 'Owner cannot change their own access through this action';
   end if;
 
-  if p_role not in ('shop_owner', 'reseller', 'staff', 'rider') then
+  if p_role is null or p_role not in ('shop_owner', 'reseller', 'staff', 'rider') then
     raise exception 'Unsupported team role';
   end if;
 
   update auth.users
      set raw_app_meta_data =
-       pg_catalog.coalesce(raw_app_meta_data, '{}'::jsonb)
+       COALESCE(raw_app_meta_data, '{}'::jsonb)
        || pg_catalog.jsonb_build_object('role', p_role)
    where id = p_user_id;
 
