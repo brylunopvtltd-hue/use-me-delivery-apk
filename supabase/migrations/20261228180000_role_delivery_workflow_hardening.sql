@@ -568,7 +568,25 @@ begin
     select 1
     from pg_catalog.jsonb_array_elements(p_items) as e(value)
     where (e.value ->> 'product_id') is null
-       or COALESCE(e.value ->> 'quantity', '') !~ '^[1-9][0-9]*
+       or COALESCE(e.value ->> 'quantity', '') !~ '^[1-9][0-9]*$'
+  ) then
+    raise exception 'Each product line needs a product ID and a positive whole-number quantity';
+  end if;
+
+  if pg_catalog.jsonb_array_length(p_items) > 50 then
+    raise exception 'An order may contain no more than 50 distinct products';
+  end if;
+
+  if (
+    select pg_catalog.count(*)
+    from pg_catalog.jsonb_array_elements(p_items)
+  ) <> (
+    select pg_catalog.count(distinct (e.value ->> 'product_id')::uuid)
+    from pg_catalog.jsonb_array_elements(p_items) as e(value)
+  ) then
+    raise exception 'A product may appear only once in an order';
+  end if;
+
   if not exists (
     select 1 from public.shops s
     where s.id = p_shop_id and s.status = 'approved'
