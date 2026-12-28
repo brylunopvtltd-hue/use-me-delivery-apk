@@ -1,5 +1,6 @@
 package lk.useme.superapp
 
+import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
@@ -13,13 +14,42 @@ import java.net.URLEncoder
 data class SignedInUser(
     val userId: String,
     val role: String,
-    val accessToken: String
+    val accessToken: String,
+    val refreshToken: String
 )
 
 object AuthRepository {
     private const val PASSWORD_RESET_REDIRECT = "lk.useme.superapp://auth/reset"
     private val baseUrl: String get() = BuildConfig.SUPABASE_URL.trimEnd('/')
     private val publishableKey: String get() = BuildConfig.SUPABASE_PUBLISHABLE_KEY
+
+    suspend fun signUp(
+        fullName: String,
+        phone: String,
+        email: String,
+        password: String,
+        requestedRole: String
+    ) = withContext(Dispatchers.IO) {
+        requireConfigured()
+        require(fullName.isNotBlank()) { "Enter your full name." }
+        require(email.trim().contains("@")) { "Enter a valid email address." }
+        require(password.length >= 8) { "Use at least 8 characters for the password." }
+        require(requestedRole in ALLOWED_TEAM_ROLES) { "Choose a valid team role." }
+        request(
+            method = "POST",
+            path = "/auth/v1/signup",
+            body = JSONObject()
+                .put("email", email.trim())
+                .put("password", password)
+                .put(
+                    "data",
+                    JSONObject()
+                        .put("full_name", fullName.trim())
+                        .put("phone", phone.trim())
+                        .put("requested_role", requestedRole)
+                )
+        )
+    }
 
     suspend fun sendPasswordReset(email: String) = withContext(Dispatchers.IO) {
         require(email.trim().contains("@")) { "Enter your account email address first." }
@@ -63,35 +93,73 @@ object AuthRepository {
                 path = "/auth/v1/token?grant_type=password",
                 body = credentials
             ) as JSONObject
-
-            val accessToken = auth.optString("access_token")
-            val userId = auth.optJSONObject("user")?.optString("id").orEmpty()
-            check(accessToken.isNotBlank() && userId.isNotBlank()) {
-                "Sign-in did not return a valid user session."
-            }
-
-            val jwtRole = readAppMetadataRole(accessToken)
-            val encodedId = URLEncoder.encode(userId, Charsets.UTF_8.name())
-            val profiles = request(
-                method = "GET",
-                path = "/rest/v1/profiles?id=eq.$encodedId&select=id,role,is_active",
-                accessToken = accessToken
-            ) as JSONArray
-
-            check(profiles.length() == 1) {
-                "Your USE ME profile could not be verified. Contact the Owner."
-            }
-            val profile = profiles.getJSONObject(0)
-            val role = profile.optString("role")
-            check(profile.optBoolean("is_active", false)) {
-                "This account is not active yet. Please contact the USE ME Owner."
-            }
-            check(role in ALLOWED_ROLES) { "This account has an unsupported role. Contact the Owner." }
-            check(jwtRole == role) {
-                "Account permissions need Owner verification before access can be granted."
-            }
-            SignedInUser(userId, role, accessToken)
+            verifyAuthResponse(auth)
         }
+
+    suspend fun refreshSession(context: Context, refreshToken: String): SignedInUser =
+        withContext(Dispatchers.IO) {
+            requireConfigured()
+            require(refreshToken.isNotBlank()) { "The secure refresh token is missing." }
+            val auth = request(
+                method = "POST",
+                path = "/auth/v1/token?grant_type=refresh_token",
+                body = JSONObject().put("refresh_token", refreshToken)
+            ) as JSONObject
+            val user = verifyAuthResponse(auth)
+            SessionStore.save(context, user.refreshToken)
+            user
+        }
+
+    suspend fun restoreSession(context: Context): SignedInUser? =
+        withContext(Dispatchers.IO) {
+            val refreshToken = SessionStore.read(context) ?: return@withContext null
+            try {
+                requireConfigured()
+                val auth = request(
+                    method = "POST",
+                    path = "/auth/v1/token?grant_type=refresh_token",
+                    body = JSONObject().put("refresh_token", refreshToken)
+                ) as JSONObject
+                val user = verifyAuthResponse(auth)
+                SessionStore.save(context, user.refreshToken)
+                user
+            } catch (_: Exception) {
+                // Keep the encrypted token so a temporary network outage does
+                // not permanently discard a still-valid session.
+                null
+            }
+        }
+
+    private fun verifyAuthResponse(auth: JSONObject): SignedInUser {
+        val accessToken = auth.optString("access_token")
+        val refreshToken = auth.optString("refresh_token")
+        val userId = auth.optJSONObject("user")?.optString("id").orEmpty()
+        check(accessToken.isNotBlank() && refreshToken.isNotBlank() && userId.isNotBlank()) {
+            "Sign-in did not return a valid user session."
+        }
+
+        val jwtRole = readAppMetadataRole(accessToken)
+        val encodedId = URLEncoder.encode(userId, Charsets.UTF_8.name())
+        val profiles = request(
+            method = "GET",
+            path = "/rest/v1/profiles?id=eq.$encodedId&select=id,role,is_active",
+            accessToken = accessToken
+        ) as JSONArray
+
+        check(profiles.length() == 1) {
+            "Your USE ME profile could not be verified. Contact the Owner."
+        }
+        val profile = profiles.getJSONObject(0)
+        val role = profile.optString("role")
+        check(profile.optBoolean("is_active", false)) {
+            "This account is not active yet. Please contact the USE ME Owner."
+        }
+        check(role in ALLOWED_ROLES) { "This account has an unsupported role. Contact the Owner." }
+        check(jwtRole == role) {
+            "Account permissions need Owner verification before access can be granted."
+        }
+        return SignedInUser(userId, role, accessToken, refreshToken)
+    }
 
     private fun requireConfigured() {
         require(baseUrl.startsWith("https://")) { "Secure HTTPS backend URL is not configured." }
@@ -152,4 +220,5 @@ object AuthRepository {
     }
 
     private val ALLOWED_ROLES = setOf("owner", "shop_owner", "reseller", "staff", "rider")
+    private val ALLOWED_TEAM_ROLES = setOf("shop_owner", "reseller", "staff", "rider")
 }

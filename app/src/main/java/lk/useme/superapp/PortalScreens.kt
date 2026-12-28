@@ -1,5 +1,14 @@
 package lk.useme.superapp
 
+import android.content.ContentResolver
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -48,9 +57,11 @@ private data class PortalModule(val title: String, val description: String)
 
 @Composable
 fun RolePortalDashboard(user: SignedInUser, onSignOut: () -> Unit) {
-    if (user.role == "shop_owner") {
-        ShopOwnerPortalScreen(user, onSignOut)
-        return
+    when (user.role) {
+        "shop_owner" -> { ShopOwnerPortalScreen(user, onSignOut); return }
+        "reseller" -> { ResellerPortalScreen(user, onSignOut); return }
+        "staff" -> { StaffPortalScreen(user, onSignOut); return }
+        "rider" -> { RiderPortalScreen(user, onSignOut); return }
     }
     val roleName = when (user.role) {
         "shop_owner" -> "Shop Owner"
@@ -229,12 +240,24 @@ private data class ShopOwnerProduct(
     val description: String,
     val priceLkr: String,
     val stock: Int,
-    val status: String
+    val status: String,
+    val imageUrls: List<String>
+)
+
+private data class ShopOwnerOrder(
+    val orderCode: String,
+    val customerName: String,
+    val customerPhone: String,
+    val status: String,
+    val subtotalLkr: String,
+    val deliveryFeeLkr: String,
+    val createdAt: String
 )
 
 private data class ShopOwnerWorkspace(
     val shop: ShopOwnerShop?,
-    val products: List<ShopOwnerProduct>
+    val products: List<ShopOwnerProduct>,
+    val orders: List<ShopOwnerOrder>
 )
 
 /**
@@ -261,7 +284,7 @@ private object ShopOwnerRepository {
         val products = if (shop == null) emptyList() else {
             val rows = request(
                 "GET",
-                "products?select=id,name,description,price_lkr,stock,status&shop_id=eq." + shop.id + "&order=created_at.desc&limit=100",
+                "products?select=id,name,description,price_lkr,stock,status,product_images(storage_path,sort_order)&shop_id=eq." + shop.id + "&order=created_at.desc&limit=100",
                 token
             ) as JSONArray
             (0 until rows.length()).map { index ->
@@ -272,11 +295,36 @@ private object ShopOwnerRepository {
                     description = row.optString("description"),
                     priceLkr = row.optString("price_lkr"),
                     stock = row.optInt("stock"),
-                    status = row.optString("status")
+                    status = row.optString("status"),
+                    imageUrls = row.optJSONArray("product_images")?.let { images ->
+                        (0 until images.length()).map { imageIndex ->
+                            val imagePath = images.getJSONObject(imageIndex).optString("storage_path")
+                            baseUrl + "/storage/v1/object/public/useme-products/" + imagePath
+                        }
+                    } ?: emptyList()
                 )
             }
         }
-        ShopOwnerWorkspace(shop, products)
+        val orders = if (shop == null) emptyList() else {
+            val rows = request(
+                "GET",
+                "orders?select=order_code,customer_name,customer_phone,status,subtotal_lkr,delivery_fee_lkr,created_at&shop_id=eq." + shop.id + "&order=created_at.desc&limit=100",
+                token
+            ) as JSONArray
+            (0 until rows.length()).map { index ->
+                val row = rows.getJSONObject(index)
+                ShopOwnerOrder(
+                    orderCode = row.optString("order_code"),
+                    customerName = row.optString("customer_name"),
+                    customerPhone = row.optString("customer_phone"),
+                    status = row.optString("status"),
+                    subtotalLkr = row.optString("subtotal_lkr"),
+                    deliveryFeeLkr = row.optString("delivery_fee_lkr"),
+                    createdAt = row.optString("created_at")
+                )
+            }
+        }
+        ShopOwnerWorkspace(shop, products, orders)
     }
 
     suspend fun createShop(userId: String, name: String, description: String, phone: String, address: String, token: String) =
@@ -300,7 +348,7 @@ private object ShopOwnerRepository {
             request("PATCH", "shops?id=eq." + shopId, token, body)
         }
 
-    suspend fun saveProduct(shopId: String, productId: String?, name: String, description: String, price: BigDecimal, stock: Int, token: String) =
+    suspend fun saveProduct(shopId: String, productId: String?, name: String, description: String, price: BigDecimal, stock: Int, token: String): String =
         withContext(Dispatchers.IO) {
             val body = JSONObject()
                 .put("name", name.trim())
@@ -310,11 +358,129 @@ private object ShopOwnerRepository {
                 .put("status", if (stock > 0) "active" else "out_of_stock")
             if (productId == null) {
                 body.put("shop_id", shopId)
-                request("POST", "products", token, body)
+                val created = request("POST", "products?select=id", token, body) as JSONArray
+                check(created.length() == 1) { "The product was saved but its record ID could not be confirmed." }
+                created.getJSONObject(0).optString("id")
             } else {
                 request("PATCH", "products?id=eq." + productId, token, body)
+                productId
             }
         }
+
+    suspend fun uploadProductImages(
+        productId: String,
+        shopId: String,
+        userId: String,
+        uris: List<Uri>,
+        resolver: ContentResolver,
+        token: String
+    ) = withContext(Dispatchers.IO) {
+        require(uris.size <= 6) { "Choose up to 6 product photos at a time." }
+        val uploadedPaths = mutableListOf<String>()
+        val insertedPaths = mutableListOf<String>()
+        val existingImages = request(
+            "GET",
+            "product_images?select=sort_order&product_id=eq.$productId&order=sort_order.desc&limit=1",
+            token
+        ) as JSONArray
+        val firstSortOrder = if (existingImages.length() == 0) 0
+            else existingImages.getJSONObject(0).optInt("sort_order") + 1
+        var firstPublicUrl: String? = null
+        try {
+            uris.forEachIndexed { index, uri ->
+                val mime = resolver.getType(uri)
+                val extension = when (mime) {
+                    "image/jpeg" -> "jpg"
+                    "image/png" -> "png"
+                    "image/webp" -> "webp"
+                    else -> throw IllegalArgumentException("Choose JPG, PNG, or WebP product photos only.")
+                }
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Could not read a selected product photo.")
+                require(bytes.isNotEmpty() && bytes.size <= 5 * 1024 * 1024) {
+                    "Each product photo must be smaller than 5 MB."
+                }
+                val path = "$shopId/$userId/" + java.util.UUID.randomUUID().toString() + ".$extension"
+                uploadStorageObject(path, mime!!, bytes, token)
+                uploadedPaths += path
+                if (index == 0) {
+                    firstPublicUrl = baseUrl + "/storage/v1/object/public/useme-products/" + path
+                }
+                request(
+                    "POST",
+                    "product_images",
+                    token,
+                    JSONObject()
+                        .put("product_id", productId)
+                        .put("storage_path", path)
+                        .put("sort_order", firstSortOrder + index)
+                )
+                insertedPaths += path
+            }
+            firstPublicUrl?.let { publicUrl ->
+                request(
+                    "PATCH",
+                    "products?id=eq.$productId",
+                    token,
+                    JSONObject().put("image_url", publicUrl)
+                )
+            }
+        } catch (error: Exception) {
+            insertedPaths.forEach { path ->
+                runCatching { request("DELETE", "product_images?storage_path=eq.$path", token) }
+            }
+            uploadedPaths.forEach { path -> deleteStorageObject(path, token) }
+            throw error
+        }
+    }
+
+    private fun uploadStorageObject(path: String, mime: String, bytes: ByteArray, token: String) {
+        val encodedPath = path.split("/").joinToString("/") {
+            java.net.URLEncoder.encode(it, Charsets.UTF_8.name())
+        }
+        val connection = (URL("$baseUrl/storage/v1/object/useme-products/$encodedPath").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            doOutput = true
+            setRequestProperty("apikey", publishableKey)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", mime)
+            setRequestProperty("x-upsert", "false")
+        }
+        try {
+            connection.outputStream.use { it.write(bytes) }
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val detail = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                throw IllegalStateException("Photo upload failed (HTTP $status). " + detail.take(160))
+            }
+            connection.inputStream?.use { it.readBytes() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun deleteStorageObject(path: String, token: String) {
+        val connection = (URL("$baseUrl/storage/v1/object/useme-products").openConnection() as HttpURLConnection).apply {
+            requestMethod = "DELETE"
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            doOutput = true
+            setRequestProperty("apikey", publishableKey)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            val body = JSONObject().put("prefixes", JSONArray().put(path))
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            connection.responseCode
+        } catch (_: Exception) {
+            // Preserve the primary database error if orphan cleanup also fails.
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     private fun request(method: String, path: String, token: String, body: JSONObject? = null): Any {
         val connection = (URL(baseUrl + "/rest/v1/" + path).openConnection() as HttpURLConnection).apply {
@@ -360,6 +526,7 @@ private object ShopOwnerRepository {
 private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
     var workspace by remember { mutableStateOf<ShopOwnerWorkspace?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var shopName by remember { mutableStateOf("") }
@@ -372,6 +539,11 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
     var productStock by remember { mutableStateOf("1") }
     var editingProduct by remember { mutableStateOf<ShopOwnerProduct?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var selectedImageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 6)
+    ) { selectedImageUris = it }
 
     LaunchedEffect(user.userId, user.accessToken, refresh) {
         loading = true
@@ -438,16 +610,19 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
             OutlinedTextField(shopAddress, { shopAddress = it }, label = { Text("Shop address") }, modifier = Modifier.fillMaxWidth())
             Button(
                 onClick = {
+                    saving = true
                     scope.launch {
                         try {
                             ShopOwnerRepository.createShop(user.userId, shopName, shopDescription, shopPhone, shopAddress, user.accessToken)
                             refresh += 1
                         } catch (e: Exception) {
                             error = e.message ?: "Could not create your shop."
+                        } finally {
+                            saving = false
                         }
                     }
                 },
-                enabled = !loading && shopName.isNotBlank(),
+                enabled = !loading && !saving && shopName.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Submit shop for approval") }
         }
@@ -469,16 +644,19 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                     OutlinedTextField(shopAddress, { shopAddress = it }, label = { Text("Shop address") }, modifier = Modifier.fillMaxWidth())
                     Button(
                         onClick = {
+                            saving = true
                             scope.launch {
                                 try {
                                     ShopOwnerRepository.updateShop(shop.id, shopName, shopDescription, shopPhone, shopAddress, user.accessToken)
                                     refresh += 1
                                 } catch (e: Exception) {
                                     error = e.message ?: "Could not update your shop."
+                                } finally {
+                                    saving = false
                                 }
                             }
                         },
-                        enabled = !loading && shopName.isNotBlank(),
+                        enabled = !loading && !saving && shopName.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Save shop details") }
                 }
@@ -504,6 +682,19 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
             )
+            TextButton(
+                onClick = {
+                    imagePicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                enabled = !loading && !saving
+            ) { Text("Choose product photos (up to 6)") }
+            Text(
+                if (selectedImageUris.isEmpty()) "No new photos selected."
+                else selectedImageUris.size.toString() + " photo(s) selected.",
+                style = MaterialTheme.typography.bodySmall
+            )
             Button(
                 onClick = {
                     val price = productPrice.toBigDecimalOrNull()
@@ -511,12 +702,36 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                     if (price == null || price.signum() < 0 || stock == null || stock < 0) {
                         error = "Enter a valid LKR price and non-negative stock quantity."
                     } else {
+                        saving = true
                         scope.launch {
                             try {
-                                ShopOwnerRepository.saveProduct(
+                                val savedProductId = ShopOwnerRepository.saveProduct(
                                     shop.id, editingProduct?.id, productName, productDescription,
                                     price, stock, user.accessToken
                                 )
+                                editingProduct = ShopOwnerProduct(
+                                    savedProductId,
+                                    productName,
+                                    productDescription,
+                                    price.toPlainString(),
+                                    stock,
+                                    if (stock > 0) "active" else "out_of_stock",
+                                    emptyList()
+                                )
+                                if (selectedImageUris.isNotEmpty()) {
+                                    try {
+                                        ShopOwnerRepository.uploadProductImages(
+                                            savedProductId, shop.id, user.userId,
+                                            selectedImageUris, context.contentResolver, user.accessToken
+                                        )
+                                    } catch (photoError: Exception) {
+                                        error = "Product saved, but photo upload failed: " +
+                                            (photoError.message ?: "Please retry the photo upload.")
+                                        refresh += 1
+                                        return@launch
+                                    }
+                                }
+                                selectedImageUris = emptyList()
                                 productName = ""
                                 productDescription = ""
                                 productPrice = ""
@@ -525,11 +740,13 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                                 refresh += 1
                             } catch (e: Exception) {
                                 error = e.message ?: "Could not save this product."
+                            } finally {
+                                saving = false
                             }
                         }
                     }
                 },
-                enabled = !loading && productName.isNotBlank() && productPrice.isNotBlank() && productStock.isNotBlank(),
+                enabled = !loading && !saving && productName.isNotBlank() && productPrice.isNotBlank() && productStock.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (editingProduct == null) "Add product" else "Save product changes") }
             if (editingProduct != null) {
@@ -557,6 +774,14 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                         Text("LKR " + product.priceLkr + "  •  Stock: " + product.stock)
                         Text(product.status.replace("_", " ").uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         if (product.description.isNotBlank()) Text(product.description, style = MaterialTheme.typography.bodySmall)
+                        product.imageUrls.forEach { imageUrl ->
+                            AsyncImage(
+                                model = imageUrl,
+                                contentDescription = product.name + " product photo",
+                                modifier = Modifier.fillMaxWidth().height(180.dp),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
                         TextButton(onClick = {
                             editingProduct = product
                             productName = product.name
@@ -567,8 +792,28 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                     }
                 }
             }
+            Text("Incoming orders (${workspace?.orders?.size ?: 0})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (workspace?.orders.isNullOrEmpty()) {
+                Text("No orders have been placed for this shop yet.")
+            }
+            workspace?.orders?.forEach { order ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(order.orderCode, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(order.customerName + " • " + order.customerPhone)
+                        Text("Products LKR ${order.subtotalLkr} • Delivery LKR ${order.deliveryFeeLkr}")
+                        Text("Status: " + order.status.uppercase(), color = MaterialTheme.colorScheme.primary)
+                        Text(order.createdAt, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
             Text(
-                "Product photos and reseller order handling will be connected after Storage permissions and the secure order workflow are verified.",
+                "Product photos are uploaded to the USE ME product gallery. Only shop owners can upload to their own shop; public images contain product content only.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
