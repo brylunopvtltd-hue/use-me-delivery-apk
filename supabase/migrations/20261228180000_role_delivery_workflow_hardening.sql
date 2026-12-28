@@ -893,6 +893,95 @@ using (
   )
 );
 
+
+-- Append-only operational audit trail. Details intentionally omit customer
+-- names, phone numbers, delivery addresses, passwords, and authentication data.
+create index if not exists activity_logs_created_at_idx
+  on public.activity_logs(created_at desc);
+create index if not exists activity_logs_entity_idx
+  on public.activity_logs(entity_type, entity_id, created_at desc);
+
+create or replace function public.useme_log_activity()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  v_row jsonb;
+  v_entity_id uuid;
+  v_details jsonb;
+begin
+  if tg_op = 'DELETE' then
+    v_row := pg_catalog.to_jsonb(old);
+  else
+    v_row := pg_catalog.to_jsonb(new);
+  end if;
+
+  v_entity_id := nullif(v_row ->> 'id', '')::uuid;
+  v_details := pg_catalog.jsonb_build_object('operation', tg_op);
+
+  if v_row ? 'status' then
+    v_details := v_details || pg_catalog.jsonb_build_object('status', v_row ->> 'status');
+  end if;
+  if v_row ? 'role' then
+    v_details := v_details || pg_catalog.jsonb_build_object('role', v_row ->> 'role');
+  end if;
+  if v_row ? 'stock' then
+    v_details := v_details || pg_catalog.jsonb_build_object('stock', v_row ->> 'stock');
+  end if;
+  if v_row ? 'order_code' then
+    v_details := v_details || pg_catalog.jsonb_build_object('order_code', v_row ->> 'order_code');
+  end if;
+
+  insert into public.activity_logs(actor_id, action, entity_type, entity_id, details)
+  values (auth.uid(), pg_catalog.lower(tg_op), tg_table_name, v_entity_id, v_details);
+
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end;
+$;
+
+revoke execute on function public.useme_log_activity()
+  from public, anon, authenticated;
+
+drop trigger if exists useme_audit_profiles on public.profiles;
+create trigger useme_audit_profiles
+after insert or update or delete on public.profiles
+for each row execute function public.useme_log_activity();
+
+drop trigger if exists useme_audit_shops on public.shops;
+create trigger useme_audit_shops
+after insert or update or delete on public.shops
+for each row execute function public.useme_log_activity();
+
+drop trigger if exists useme_audit_products on public.products;
+create trigger useme_audit_products
+after insert or update or delete on public.products
+for each row execute function public.useme_log_activity();
+
+drop trigger if exists useme_audit_orders on public.orders;
+create trigger useme_audit_orders
+after insert or update or delete on public.orders
+for each row execute function public.useme_log_activity();
+
+drop trigger if exists useme_audit_order_items on public.order_items;
+create trigger useme_audit_order_items
+after insert or update or delete on public.order_items
+for each row execute function public.useme_log_activity();
+
+drop trigger if exists useme_audit_delivery_jobs on public.delivery_jobs;
+create trigger useme_audit_delivery_jobs
+after insert or update or delete on public.delivery_jobs
+for each row execute function public.useme_log_activity();
+
+drop trigger if exists useme_audit_commission_ledger on public.commission_ledger;
+create trigger useme_audit_commission_ledger
+after insert or update or delete on public.commission_ledger
+for each row execute function public.useme_log_activity();
+
 commit;
 
   ) then
