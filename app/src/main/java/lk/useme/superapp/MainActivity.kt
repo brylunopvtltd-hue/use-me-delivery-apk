@@ -79,7 +79,7 @@ private fun UseMeApp() {
         if (user.role == "owner") {
             OwnerDashboard(user = user, onSignOut = { signedInUser = null })
         } else {
-            RolePortalPlaceholder(user = user, onSignOut = { signedInUser = null })
+            RolePortalDashboard(user = user, onSignOut = { signedInUser = null })
         }
     }
 }
