@@ -57,6 +57,19 @@ def main() -> int:
         if "pg_catalog.coalesce(" in sql.lower():
             print("Invalid schema-qualified COALESCE expression found.")
             failed = True
+
+        if sql.count("commit;") != 1:
+            print("Migration must contain exactly one transaction commit.")
+            failed = True
+        if sql.count("create or replace function public.staff_set_order_status") != 1:
+            print("Duplicate or missing staff order transition function.")
+            failed = True
+        if sql.count("create table if not exists public.product_images") != 1:
+            print("Duplicate or missing product image gallery table.")
+            failed = True
+        if sql.count("as $") != sql.count("$;"):
+            print("Unbalanced PL/pgSQL dollar-quote delimiters.")
+            failed = True
         if "service_role" in sql.lower():
             print("Service-role references are not allowed in this client migration.")
             failed = True
