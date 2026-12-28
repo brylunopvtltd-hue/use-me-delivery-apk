@@ -11,7 +11,9 @@ import java.net.URLEncoder
 
 data class SignedInUser(
     val userId: String,
-    val role: String
+    val role: String,
+    // Kept in memory only; never written to disk or logs.
+    val accessToken: String
 )
 
 object AuthRepository {
@@ -71,7 +73,7 @@ object AuthRepository {
                 "Account permissions need Owner verification before access can be granted."
             }
 
-            SignedInUser(userId = userId, role = role)
+            SignedInUser(userId = userId, role = role, accessToken = accessToken)
         }
 
     private fun readAppMetadataRole(accessToken: String): String {
