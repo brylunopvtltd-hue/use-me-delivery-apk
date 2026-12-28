@@ -627,6 +627,7 @@ private fun OwnerPortalShortcuts(onOpenPortal: (String) -> Unit) {
 @Composable
 private fun OwnerOperationsSection(user: SignedInUser) {
     var shops by remember { mutableStateOf<List<ManagedShop>>(emptyList()) }
+    var products by remember { mutableStateOf<List<ManagedProduct>>(emptyList()) }
     var orders by remember { mutableStateOf<List<ManagedOrder>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var busyId by remember { mutableStateOf<String?>(null) }
@@ -640,6 +641,7 @@ private fun OwnerOperationsSection(user: SignedInUser) {
         error = null
         try {
             shops = OwnerManagementRepository.loadShops(user.accessToken)
+            products = OwnerManagementRepository.loadProducts(user.accessToken)
             orders = OwnerManagementRepository.loadOrders(user.accessToken)
         } catch (e: Exception) {
             error = e.message ?: "Unable to load Owner operations."
@@ -727,6 +729,77 @@ private fun OwnerOperationsSection(user: SignedInUser) {
                                 enabled = busyId == null
                             ) { Text("Suspend") }
                         }
+                    }
+                }
+            }
+        }
+
+        Text("Product & stock control (${products.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        if (!loading && products.isEmpty() && error == null) {
+            Text("No products have been added yet.")
+        }
+        products.forEach { product ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(product.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(product.shopName.ifBlank { "Shop" })
+                    Text("LKR ${product.priceLkr} • Stock ${product.stock} • ${product.status.replace("_", " ").uppercase()}")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = {
+                                busyId = product.id
+                                error = null
+                                scope.launch {
+                                    try {
+                                        OwnerManagementRepository.setProductStock(product, product.stock + 1, user.accessToken)
+                                        notice = product.name + " stock increased."
+                                        refresh += 1
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Could not update product stock."
+                                    } finally { busyId = null }
+                                }
+                            },
+                            enabled = busyId == null
+                        ) { Text("Stock +1") }
+                        TextButton(
+                            onClick = {
+                                busyId = product.id
+                                error = null
+                                scope.launch {
+                                    try {
+                                        OwnerManagementRepository.setProductStock(product, (product.stock - 1).coerceAtLeast(0), user.accessToken)
+                                        notice = product.name + " stock updated."
+                                        refresh += 1
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Could not update product stock."
+                                    } finally { busyId = null }
+                                }
+                            },
+                            enabled = busyId == null && product.stock > 0
+                        ) { Text("Stock −1") }
+                        TextButton(
+                            onClick = {
+                                busyId = product.id
+                                error = null
+                                scope.launch {
+                                    try {
+                                        val next = if (product.status == "archived") {
+                                            if (product.stock > 0) "active" else "out_of_stock"
+                                        } else "archived"
+                                        OwnerManagementRepository.setProductStatus(product, next, user.accessToken)
+                                        notice = product.name + " status updated."
+                                        refresh += 1
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Could not update product status."
+                                    } finally { busyId = null }
+                                }
+                            },
+                            enabled = busyId == null
+                        ) { Text(if (product.status == "archived") "Restore" else "Archive") }
                     }
                 }
             }
