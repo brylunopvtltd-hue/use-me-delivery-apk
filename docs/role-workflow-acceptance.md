@@ -27,6 +27,7 @@ is a review artifact only. It has **not** been applied to any Supabase project.
 - Permit Owner order creation, order-item creation, and Owner/Staff delivery-job creation.
 - Connect native Reseller, Staff, and Rider screens to the corresponding secure RPC workflows.
 - Add a product image gallery table and a public product-only image bucket with owner/shop-owner path-scoped upload, update, and delete rules; connect the Android gallery picker and upload UI.
+- Add privacy-safe append-only audit triggers for profile, shop, product, order, order-item, delivery-job, commission, and product-image changes.
 
 ## Required database tests before any production application
 
@@ -50,7 +51,8 @@ is a review artifact only. It has **not** been applied to any Supabase project.
 18. Product image records must reference the authenticated uploader's shop-scoped storage path.
 19. An incorrect delivery OTP cannot complete a job; a correct 8-digit OTP completes only the assigned rider's picked-up job.
 20. The plaintext delivery OTP is not stored in the database or exposed in staff/rider list queries.
-21. Storage bucket and object policies are independently audited before product photo upload is enabled.
+21. Audit entries omit customer names, phone numbers, delivery addresses, passwords, and auth tokens.
+22. Storage bucket and object policies are independently audited before product photo upload is enabled.
 
 ## App-level release gates
 
