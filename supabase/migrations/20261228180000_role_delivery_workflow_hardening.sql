@@ -80,6 +80,39 @@ using (
   )
 );
 
+-- Riders may read only orders linked to an unassigned waiting job or
+-- to a job already assigned to them. This enables the job card without
+-- exposing other riders' customer details.
+drop policy if exists "orders read scoped" on public.orders;
+create policy "orders read scoped"
+on public.orders
+for select
+to authenticated
+using (
+  reseller_id = (select auth.uid())
+  or rider_id = (select auth.uid())
+  or (select auth.jwt() -> 'app_metadata' ->> 'role') in ('owner', 'staff')
+  or exists (
+    select 1
+    from public.shops s
+    where s.id = orders.shop_id
+      and s.owner_id = (select auth.uid())
+  )
+  or (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'rider'
+    and orders.status in ('ready', 'assigned')
+    and exists (
+      select 1
+      from public.delivery_jobs dj
+      where dj.order_id = orders.id
+        and (
+          (dj.status = 'waiting' and dj.rider_id is null)
+          or dj.rider_id = (select auth.uid())
+        )
+    )
+  )
+);
+
 -- Owner and staff may create jobs for ready orders.
 drop policy if exists "owner create delivery jobs" on public.delivery_jobs;
 create policy "owner create delivery jobs"
