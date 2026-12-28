@@ -271,7 +271,7 @@ object RoleWorkflowRepository {
             require(newStatus in setOf("picked_up", "delivered")) {
                 "Unsupported rider delivery action."
             }
-            request(
+            val response = request(
                 "POST",
                 "rpc/update_rider_delivery_status",
                 token,
@@ -279,7 +279,10 @@ object RoleWorkflowRepository {
                     .put("p_job_id", jobId)
                     .put("p_new_status", newStatus)
                     .put("p_delivery_otp", deliveryOtp ?: JSONObject.NULL)
-            )
+            ) as JSONObject
+            check(response.optBoolean("ok", true)) {
+                response.optString("message").ifBlank { "The delivery status could not be updated." }
+            }
         }
 
     private fun JSONObject.toWorkflowOrder(): WorkflowOrder {
