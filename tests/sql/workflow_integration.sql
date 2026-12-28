@@ -122,6 +122,31 @@ begin
 end
 $$;
 
+-- Duplicate product lines are rejected without reserving any stock.
+do $
+begin
+  begin
+    perform public.create_reseller_order(
+      current_setting('test.shop_id')::uuid,
+      'Duplicate Test Customer',
+      '0700000199',
+      'Test duplicate address',
+      '',
+      100,
+      jsonb_build_array(
+        jsonb_build_object('product_id', current_setting('test.product_id')::uuid, 'quantity', 1),
+        jsonb_build_object('product_id', current_setting('test.product_id')::uuid, 'quantity', 1)
+      )
+    );
+    raise exception 'Duplicate product lines were accepted';
+  exception when raise_exception then
+    if sqlerrm = 'Duplicate product lines were accepted' then
+      raise;
+    end if;
+  end;
+end
+$;
+
 -- Reseller creates first order; stock is reserved and the plaintext OTP is returned.
 select
   result ->> 'id' as order1_id,
