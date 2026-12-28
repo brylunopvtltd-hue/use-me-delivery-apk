@@ -12,6 +12,7 @@ data class TeamMember(
     val fullName: String,
     val phone: String,
     val role: String,
+    val requestedRole: String,
     val isActive: Boolean
 )
 
@@ -22,7 +23,7 @@ object OwnerTeamRepository {
     suspend fun load(accessToken: String): List<TeamMember> = withContext(Dispatchers.IO) {
         val rows = request(
             "GET",
-            "profiles?select=id,full_name,phone,role,is_active&order=created_at.desc&limit=100",
+            "profiles?select=id,full_name,phone,role,requested_role,is_active&order=created_at.desc&limit=100",
             accessToken
         ) as JSONArray
         (0 until rows.length()).map { index ->
@@ -32,6 +33,7 @@ object OwnerTeamRepository {
                 fullName = row.optString("full_name"),
                 phone = row.optString("phone"),
                 role = row.optString("role"),
+                requestedRole = row.optString("requested_role"),
                 isActive = row.optBoolean("is_active", false)
             )
         }
