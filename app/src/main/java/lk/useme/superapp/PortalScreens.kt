@@ -695,6 +695,15 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                                     shop.id, editingProduct?.id, productName, productDescription,
                                     price, stock, user.accessToken
                                 )
+                                editingProduct = ShopOwnerProduct(
+                                    savedProductId,
+                                    productName,
+                                    productDescription,
+                                    price.toPlainString(),
+                                    stock,
+                                    if (stock > 0) "active" else "out_of_stock",
+                                    emptyList()
+                                )
                                 if (selectedImageUris.isNotEmpty()) {
                                     try {
                                         ShopOwnerRepository.uploadProductImages(
@@ -723,7 +732,7 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
                         }
                     }
                 },
-                enabled = !loading && productName.isNotBlank() && productPrice.isNotBlank() && productStock.isNotBlank(),
+                enabled = !loading && !saving && productName.isNotBlank() && productPrice.isNotBlank() && productStock.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (editingProduct == null) "Add product" else "Save product changes") }
             if (editingProduct != null) {
