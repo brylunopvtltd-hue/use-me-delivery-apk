@@ -60,6 +60,7 @@ jobs:
         run: |
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/migrations/20261228190000_commission_settlement_draft.sql
 
+      # Applies the separate Owner approval and external-payment confirmation controls.
       - name: Apply manual settlement approval migration to disposable database
         env:
           PGPASSWORD: postgres
