@@ -35,6 +35,9 @@ def main() -> int:
             "owner approval RPC": "create or replace function public.useme_approve_profile",
             "atomic reseller order": "create or replace function public.create_reseller_order",
             "staff fulfilment transition": "create or replace function public.staff_set_order_status",
+            "rider order detail scope": 'create policy "orders read scoped"',
+            "stock reservation": "set stock = stock - v_quantity",
+            "stock restoration on cancellation": "set stock = stock + v_item.quantity",
             "no direct rider job update": 'drop policy if exists "rider accept or owner manage jobs"',
             "trigger RPC execution revoked": "revoke execute on function public.useme_handle_new_auth_user()",
         }
