@@ -96,7 +96,8 @@ object AuthRepository {
                 SessionStore.save(context, user.refreshToken)
                 user
             } catch (_: Exception) {
-                SessionStore.clear(context)
+                // Keep the encrypted token so a temporary network outage does
+                // not permanently discard a still-valid session.
                 null
             }
         }
