@@ -54,7 +54,13 @@ jobs:
         run: |
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/migrations/20261228180000_role_delivery_workflow_hardening.sql
 
-      - name: Exercise signup, approval, order, stock, rider OTP and storage policies
+      - name: Apply commission and settlement migration to disposable database
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/migrations/20261228190000_commission_settlement_draft.sql
+
+      - name: Exercise signup, approval, order, stock, rider OTP, storage and commission workflows
         env:
           PGPASSWORD: postgres
         run: |
