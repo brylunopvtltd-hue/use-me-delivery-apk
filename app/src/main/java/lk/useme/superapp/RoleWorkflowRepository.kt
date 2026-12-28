@@ -26,7 +26,8 @@ data class WorkflowOrder(
     val deliveryAddress: String,
     val status: String,
     val subtotalLkr: String,
-    val deliveryFeeLkr: String
+    val deliveryFeeLkr: String,
+    val items: List<String> = emptyList()
 )
 
 data class RiderDelivery(
@@ -114,14 +115,15 @@ object RoleWorkflowRepository {
             deliveryAddress = response.optString("delivery_address"),
             status = response.optString("status"),
             subtotalLkr = response.optString("subtotal_lkr"),
-            deliveryFeeLkr = response.optString("delivery_fee_lkr")
+            deliveryFeeLkr = response.optString("delivery_fee_lkr"),
+            items = emptyList()
         )
     }
 
     suspend fun loadStaffOrders(token: String): List<WorkflowOrder> = withContext(Dispatchers.IO) {
         val rows = request(
             "GET",
-            "orders?select=id,order_code,customer_name,customer_phone,delivery_address,status,subtotal_lkr,delivery_fee_lkr&status=in.(submitted,processing)&order=created_at.asc&limit=100",
+            "orders?select=id,order_code,customer_name,customer_phone,delivery_address,status,subtotal_lkr,delivery_fee_lkr,order_items(quantity,unit_price_lkr,products(name))&status=in.(submitted,processing)&order=created_at.asc&limit=100",
             token
         ) as JSONArray
         (0 until rows.length()).map { index -> rows.getJSONObject(index).toWorkflowOrder() }
@@ -190,16 +192,28 @@ object RoleWorkflowRepository {
             )
         }
 
-    private fun JSONObject.toWorkflowOrder() = WorkflowOrder(
-        id = optString("id"),
-        orderCode = optString("order_code"),
-        customerName = optString("customer_name"),
-        customerPhone = optString("customer_phone"),
-        deliveryAddress = optString("delivery_address"),
-        status = optString("status"),
-        subtotalLkr = optString("subtotal_lkr"),
-        deliveryFeeLkr = optString("delivery_fee_lkr")
-    )
+    private fun JSONObject.toWorkflowOrder(): WorkflowOrder {
+        val itemRows = optJSONArray("order_items")
+        val itemSummary = if (itemRows == null) emptyList() else {
+            (0 until itemRows.length()).map { index ->
+                val item = itemRows.getJSONObject(index)
+                val productName = item.optJSONObject("products")?.optString("name").orEmpty()
+                    .ifBlank { "Product" }
+                productName + " × " + item.optString("quantity")
+            }
+        }
+        return WorkflowOrder(
+            id = optString("id"),
+            orderCode = optString("order_code"),
+            customerName = optString("customer_name"),
+            customerPhone = optString("customer_phone"),
+            deliveryAddress = optString("delivery_address"),
+            status = optString("status"),
+            subtotalLkr = optString("subtotal_lkr"),
+            deliveryFeeLkr = optString("delivery_fee_lkr"),
+            items = itemSummary
+        )
+    }
 
     private fun request(
         method: String,
