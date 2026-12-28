@@ -48,6 +48,8 @@ def main() -> int:
             "private OTP storage": "create table if not exists public.order_delivery_secrets",
             "private OTP table access revoked": "revoke all on table public.order_delivery_secrets from public, anon, authenticated",
             "OTP verification before delivery": "extensions.crypt(p_delivery_otp, v_otp_hash) <> v_otp_hash",
+            "OTP failed attempt tracking": "failed_attempts = failed_attempts + 1",
+            "OTP temporary lockout": "interval '15 minutes'",
             "no direct rider job update": 'drop policy if exists "rider accept or owner manage jobs"',
             "trigger RPC execution revoked": "revoke execute on function public.useme_handle_new_auth_user()",
             "privacy-safe audit function": "create or replace function public.useme_log_activity",
