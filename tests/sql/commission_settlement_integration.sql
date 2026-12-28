@@ -23,6 +23,7 @@ from (select public.create_reseller_order(
   jsonb_build_array(jsonb_build_object('product_id', :'product_id'::uuid,'quantity',1))
 ) as result) created
 \gset
+select set_config('test.commission_order_id', :'commission_order_id', false);
 
 select set_config('request.jwt.claim.sub', :'staff_id', false);
 select set_config('request.jwt.claims',
@@ -80,6 +81,7 @@ from (select public.create_reseller_order(
   jsonb_build_array(jsonb_build_object('product_id', :'product_id'::uuid,'quantity',1))
 ) as result) created
 \gset
+select set_config('test.own_shop_order_id', :'own_shop_order_id', false);
 
 select set_config('request.jwt.claim.sub', :'staff_id', false);
 select set_config('request.jwt.claims',
@@ -109,7 +111,7 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', :'owner_id', false);
 select set_config('request.jwt.claims',
   jsonb_build_object('sub', :'owner_id', 'app_metadata', jsonb_build_object('role','owner'))::text, false);
-select public.useme_prepare_weekly_settlement(current_date - 7);
+select public.useme_prepare_weekly_settlement(current_date - 6);
 
 do $$
 declare
