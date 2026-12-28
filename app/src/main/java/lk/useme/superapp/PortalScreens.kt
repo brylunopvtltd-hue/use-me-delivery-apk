@@ -381,6 +381,9 @@ private object ShopOwnerRepository {
                     )
                 }
             } catch (error: Exception) {
+                runCatching {
+                    request("DELETE", "product_images?storage_path=eq.$path", token)
+                }
                 deleteStorageObject(path, token)
                 throw error
             }
