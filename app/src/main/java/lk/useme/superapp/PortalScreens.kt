@@ -378,6 +378,13 @@ private object ShopOwnerRepository {
         require(uris.size <= 6) { "Choose up to 6 product photos at a time." }
         val uploadedPaths = mutableListOf<String>()
         val insertedPaths = mutableListOf<String>()
+        val existingImages = request(
+            "GET",
+            "product_images?select=sort_order&product_id=eq.$productId&order=sort_order.desc&limit=1",
+            token
+        ) as JSONArray
+        val firstSortOrder = if (existingImages.length() == 0) 0
+            else existingImages.getJSONObject(0).optInt("sort_order") + 1
         var firstPublicUrl: String? = null
         try {
             uris.forEachIndexed { index, uri ->
@@ -406,7 +413,7 @@ private object ShopOwnerRepository {
                     JSONObject()
                         .put("product_id", productId)
                         .put("storage_path", path)
-                        .put("sort_order", index)
+                        .put("sort_order", firstSortOrder + index)
                 )
                 insertedPaths += path
             }
