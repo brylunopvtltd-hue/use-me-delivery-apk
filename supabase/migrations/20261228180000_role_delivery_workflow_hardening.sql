@@ -640,4 +640,202 @@ revoke all on function public.staff_set_order_status(uuid, text)
 grant execute on function public.staff_set_order_status(uuid, text)
   to authenticated;
 
+
+-- Product image gallery metadata. Image files live in the public product-only
+-- bucket; no customer, identity, or private business documents belong here.
+create table if not exists public.product_images (
+  id uuid primary key default gen_random_uuid(),
+  product_id uuid not null references public.products(id) on delete cascade,
+  storage_path text not null unique,
+  sort_order integer not null default 0 check (sort_order >= 0),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists product_images_product_sort_idx
+  on public.product_images(product_id, sort_order, created_at);
+
+alter table public.product_images enable row level security;
+
+drop policy if exists "product images scoped read" on public.product_images;
+create policy "product images scoped read"
+on public.product_images
+for select
+to authenticated
+using (
+  exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') in ('owner', 'staff')
+        or s.owner_id = (select auth.uid())
+        or (
+          p.status = 'active'
+          and s.status = 'approved'
+          and (select auth.jwt() -> 'app_metadata' ->> 'role') in ('reseller', 'rider')
+        )
+      )
+  )
+);
+
+drop policy if exists "product images owner shop owner insert" on public.product_images;
+create policy "product images owner shop owner insert"
+on public.product_images
+for insert
+to authenticated
+with check (
+  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+  or exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and s.owner_id = (select auth.uid())
+      and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+  )
+);
+
+drop policy if exists "product images owner shop owner update" on public.product_images;
+create policy "product images owner shop owner update"
+on public.product_images
+for update
+to authenticated
+using (
+  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+  or exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and s.owner_id = (select auth.uid())
+      and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+  )
+)
+with check (
+  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+  or exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and s.owner_id = (select auth.uid())
+      and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+  )
+);
+
+drop policy if exists "product images owner shop owner delete" on public.product_images;
+create policy "product images owner shop owner delete"
+on public.product_images
+for delete
+to authenticated
+using (
+  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+  or exists (
+    select 1
+    from public.products p
+    join public.shops s on s.id = p.shop_id
+    where p.id = product_images.product_id
+      and s.owner_id = (select auth.uid())
+      and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+  )
+);
+
+insert into storage.buckets (
+  id, name, public, file_size_limit, allowed_mime_types
+)
+values (
+  'useme-products',
+  'useme-products',
+  true,
+  5242880,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update
+set public = excluded.public,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "USE ME product image upload" on storage.objects;
+create policy "USE ME product image upload"
+on storage.objects
+for insert
+to authenticated
+with check (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+);
+
+drop policy if exists "USE ME product image update" on storage.objects;
+create policy "USE ME product image update"
+on storage.objects
+for update
+to authenticated
+using (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+)
+with check (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+);
+
+drop policy if exists "USE ME product image delete" on storage.objects;
+create policy "USE ME product image delete"
+on storage.objects
+for delete
+to authenticated
+using (
+  bucket_id = 'useme-products'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and (
+    (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+    or (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+      and exists (
+        select 1
+        from public.shops s
+        where s.id::text = (storage.foldername(name))[1]
+          and s.owner_id = (select auth.uid())
+      )
+    )
+  )
+);
+
 commit;
