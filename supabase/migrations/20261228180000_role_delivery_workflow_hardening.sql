@@ -894,6 +894,18 @@ using (
 );
 
 
+-- Staff may read only their own audit events; Owner can review the full log.
+drop policy if exists "activity owner read" on public.activity_logs;
+drop policy if exists "activity owner or actor read" on public.activity_logs;
+create policy "activity owner or actor read"
+on public.activity_logs
+for select
+to authenticated
+using (
+  actor_id = (select auth.uid())
+  or (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+);
+
 -- Append-only operational audit trail. Details intentionally omit customer
 -- names, phone numbers, delivery addresses, passwords, and authentication data.
 create index if not exists activity_logs_created_at_idx
