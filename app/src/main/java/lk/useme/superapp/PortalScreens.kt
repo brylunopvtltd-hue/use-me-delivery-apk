@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.math.BigDecimal
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -299,7 +300,7 @@ private object ShopOwnerRepository {
             request("PATCH", "shops?id=eq." + shopId, token, body)
         }
 
-    suspend fun saveProduct(shopId: String, productId: String?, name: String, description: String, price: Double, stock: Int, token: String) =
+    suspend fun saveProduct(shopId: String, productId: String?, name: String, description: String, price: BigDecimal, stock: Int, token: String) =
         withContext(Dispatchers.IO) {
             val body = JSONObject()
                 .put("name", name.trim())
@@ -505,9 +506,9 @@ private fun ShopOwnerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
             )
             Button(
                 onClick = {
-                    val price = productPrice.toDoubleOrNull()
+                    val price = productPrice.toBigDecimalOrNull()
                     val stock = productStock.toIntOrNull()
-                    if (price == null || price < 0 || stock == null || stock < 0) {
+                    if (price == null || price.signum() < 0 || stock == null || stock < 0) {
                         error = "Enter a valid LKR price and non-negative stock quantity."
                     } else {
                         scope.launch {
