@@ -19,6 +19,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,7 +35,11 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 @Composable
-fun CommissionSettingsScreen(onBack: () -> Unit) {
+fun CommissionSettingsScreen(user: SignedInUser, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var saveMessage by remember { mutableStateOf<String?>(null) }
+    var changeReason by remember { mutableStateOf("Initial commission policy draft") }
     var thirdPartyReseller by remember { mutableStateOf("5") }
     var platformFee by remember { mutableStateOf("5") }
     var ownShopReseller by remember { mutableStateOf("20") }
@@ -98,13 +107,59 @@ fun CommissionSettingsScreen(onBack: () -> Unit) {
             }
         }
 
+        Card(shape = RoundedCornerShape(18.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Save a new draft version", fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = changeReason,
+                    onValueChange = { changeReason = it.take(240) },
+                    label = { Text("Change reason") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2
+                )
+                Text("Saving creates an immutable draft version only. It does not activate the policy or change existing orders.", style = MaterialTheme.typography.bodySmall)
+                saveMessage?.let { Text(it, color = if (it.startsWith("Saved")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
+                val valid = thirdPartyReseller.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true &&
+                    platformFee.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true &&
+                    ownShopReseller.toBigDecimalOrNull()?.let { it in BigDecimal.ZERO..BigDecimal(100) } == true &&
+                    thirdTotal <= BigDecimal(100) &&
+                    reviewDays.toIntOrNull()?.let { it in 0..60 } == true &&
+                    changeReason.isNotBlank()
+                Button(
+                    onClick = {
+                        saving = true
+                        saveMessage = null
+                        scope.launch {
+                            try {
+                                val saved = OwnerFinanceRepository.saveCommissionDraft(
+                                    token = user.accessToken,
+                                    thirdPartyResellerPct = thirdPartyReseller,
+                                    thirdPartyPlatformPct = platformFee,
+                                    ownShopResellerPct = ownShopReseller,
+                                    refundReviewDays = reviewDays.toInt(),
+                                    changeReason = changeReason.trim()
+                                )
+                                saveMessage = "Saved draft v${saved.optInt("version_no")} successfully. It remains inactive."
+                            } catch (e: Exception) {
+                                saveMessage = e.message ?: "Unable to save draft."
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    },
+                    enabled = valid && !saving,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (saving) "Saving…" else "Save draft only") }
+            }
+        }
+
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("Not active in production", fontWeight = FontWeight.Bold)
-                Text("This screen currently previews the approved draft values locally. It does not write settings, create payouts, or contact Supabase. Production activation requires a separate Owner approval.", style = MaterialTheme.typography.bodySmall)
+                Text("This action saves a draft to the connected Supabase backend only when its migration is installed. It never activates the policy, creates payouts, or changes production settings by itself.", style = MaterialTheme.typography.bodySmall)
             }
         }
-        Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Close draft preview") }
+        Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Close commission settings") }
     }
 }
 
