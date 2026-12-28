@@ -260,17 +260,18 @@ as $$
 declare
   v_job public.delivery_jobs;
   v_uid uuid := auth.uid();
+  v_role text := auth.jwt() -> 'app_metadata' ->> 'role';
   v_order_id uuid;
   v_order public.orders;
 begin
   if v_uid is null
-     or (auth.jwt() -> 'app_metadata' ->> 'role') <> 'rider'
+     or v_role not in ('owner', 'rider')
      or not exists (
        select 1 from public.profiles p
-       where p.id = v_uid and p.role = 'rider' and p.is_active = true
+       where p.id = v_uid and p.role = v_role and p.is_active = true
      )
   then
-    raise exception 'Only an active Rider can claim delivery jobs';
+    raise exception 'Only an active Owner or Rider can claim delivery jobs';
   end if;
 
   select dj.order_id into v_order_id
@@ -338,18 +339,19 @@ set search_path = ''
 as $$
 declare
   v_uid uuid := auth.uid();
+  v_role text := auth.jwt() -> 'app_metadata' ->> 'role';
   v_expected_status text;
   v_order_status text;
   v_job public.delivery_jobs;
 begin
   if v_uid is null
-     or (auth.jwt() -> 'app_metadata' ->> 'role') <> 'rider'
+     or v_role not in ('owner', 'rider')
      or not exists (
        select 1 from public.profiles p
-       where p.id = v_uid and p.role = 'rider' and p.is_active = true
+       where p.id = v_uid and p.role = v_role and p.is_active = true
      )
   then
-    raise exception 'Only an active Rider can update delivery status';
+    raise exception 'Only an active Owner or Rider can update delivery status';
   end if;
 
   if p_new_status = 'picked_up' then
