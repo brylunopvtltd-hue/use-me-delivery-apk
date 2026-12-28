@@ -23,6 +23,34 @@ object AuthRepository {
     private val baseUrl: String get() = BuildConfig.SUPABASE_URL.trimEnd('/')
     private val publishableKey: String get() = BuildConfig.SUPABASE_PUBLISHABLE_KEY
 
+    suspend fun signUp(
+        fullName: String,
+        phone: String,
+        email: String,
+        password: String,
+        requestedRole: String
+    ) = withContext(Dispatchers.IO) {
+        requireConfigured()
+        require(fullName.isNotBlank()) { "Enter your full name." }
+        require(email.trim().contains("@")) { "Enter a valid email address." }
+        require(password.length >= 8) { "Use at least 8 characters for the password." }
+        require(requestedRole in ALLOWED_TEAM_ROLES) { "Choose a valid team role." }
+        request(
+            method = "POST",
+            path = "/auth/v1/signup",
+            body = JSONObject()
+                .put("email", email.trim())
+                .put("password", password)
+                .put(
+                    "data",
+                    JSONObject()
+                        .put("full_name", fullName.trim())
+                        .put("phone", phone.trim())
+                        .put("requested_role", requestedRole)
+                )
+        )
+    }
+
     suspend fun sendPasswordReset(email: String) = withContext(Dispatchers.IO) {
         require(email.trim().contains("@")) { "Enter your account email address first." }
         requireConfigured()
@@ -192,4 +220,5 @@ object AuthRepository {
     }
 
     private val ALLOWED_ROLES = setOf("owner", "shop_owner", "reseller", "staff", "rider")
+    private val ALLOWED_TEAM_ROLES = setOf("shop_owner", "reseller", "staff", "rider")
 }
