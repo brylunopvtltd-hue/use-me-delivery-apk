@@ -110,7 +110,26 @@ select
     where s.id::text = (storage.foldername(:'shop_id' || '/' || :'shop_owner_id' || '/fixture.webp'))[1]
       and s.owner_id = auth.uid()
   ) as storage_test_shop_match,
-  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner' as storage_test_role_match;
+  (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner' as storage_test_role_match,
+  current_user as storage_test_current_user,
+  has_table_privilege(current_user, 'storage.objects', 'INSERT') as storage_test_insert_grant,
+  (
+    'useme-products' = 'useme-products'
+    and (storage.foldername(:'shop_id' || '/' || :'shop_owner_id' || '/fixture.webp'))[2] = (select auth.uid())::text
+    and (
+      (select auth.jwt() -> 'app_metadata' ->> 'role') = 'owner'
+      or (
+        (select auth.jwt() -> 'app_metadata' ->> 'role') = 'shop_owner'
+        and exists (
+          select 1 from public.shops s
+          where s.id::text = (storage.foldername(:'shop_id' || '/' || :'shop_owner_id' || '/fixture.webp'))[1]
+            and s.owner_id = (select auth.uid())
+        )
+      )
+    )
+  ) as storage_test_full_policy_expression;
+select policyname, permissive, roles, cmd, qual, with_check
+from pg_policies where schemaname = 'storage' and tablename = 'objects';
 
 insert into storage.objects(bucket_id, name)
 values ('useme-products', :'shop_id' || '/' || :'shop_owner_id' || '/fixture.webp');
