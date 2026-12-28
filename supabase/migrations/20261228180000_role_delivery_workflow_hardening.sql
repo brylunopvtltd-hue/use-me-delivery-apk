@@ -209,6 +209,8 @@ as $$
 declare
   v_job public.delivery_jobs;
   v_uid uuid := auth.uid();
+  v_order_id uuid;
+  v_order public.orders;
 begin
   if v_uid is null
      or (auth.jwt() -> 'app_metadata' ->> 'role') <> 'rider'
@@ -218,6 +220,27 @@ begin
      )
   then
     raise exception 'Only an active Rider can claim delivery jobs';
+  end if;
+
+  select dj.order_id into v_order_id
+  from public.delivery_jobs dj
+  where dj.id = p_job_id
+    and dj.rider_id is null
+    and dj.status = 'waiting';
+
+  if not found then
+    raise exception 'Delivery job is no longer available';
+  end if;
+
+  -- Lock the order first. Cancellation uses the same order -> job lock order.
+  select * into v_order
+  from public.orders o
+  where o.id = v_order_id
+    and o.status = 'ready'
+  for update;
+
+  if not found then
+    raise exception 'Order is not ready for rider assignment';
   end if;
 
   update public.delivery_jobs
@@ -237,11 +260,11 @@ begin
      set rider_id = v_uid,
          status = 'assigned',
          updated_at = pg_catalog.now()
-   where id = v_job.order_id
+   where id = v_order_id
      and status = 'ready';
 
   if not found then
-    raise exception 'Order is not ready for rider assignment';
+    raise exception 'Order is no longer ready for rider assignment';
   end if;
 
   return v_job;
@@ -362,9 +385,9 @@ begin
   end if;
 
   if p_shop_id is null
-     or pg_catalog.btrim(pg_catalog.coalesce(p_customer_name, '')) = ''
-     or pg_catalog.btrim(pg_catalog.coalesce(p_customer_phone, '')) = ''
-     or pg_catalog.btrim(pg_catalog.coalesce(p_delivery_address, '')) = ''
+     or pg_catalog.btrim(COALESCE(p_customer_name, '')) = ''
+     or pg_catalog.btrim(COALESCE(p_customer_phone, '')) = ''
+     or pg_catalog.btrim(COALESCE(p_delivery_address, '')) = ''
      or p_delivery_fee_lkr is null
      or p_delivery_fee_lkr < 0
   then
@@ -391,7 +414,7 @@ begin
     select pg_catalog.count(*)
     from pg_catalog.jsonb_array_elements(p_items)
   ) <> (
-    select pg_catalog.count(distinct e.value ->> 'product_id')
+    select pg_catalog.count(distinct ((e.value ->> 'product_id')::uuid))
     from pg_catalog.jsonb_array_elements(p_items) as e(value)
   ) then
     raise exception 'Each product may appear only once in an order';
@@ -445,7 +468,7 @@ begin
   values (
     v_uid, p_shop_id, pg_catalog.btrim(p_customer_name),
     pg_catalog.btrim(p_customer_phone), pg_catalog.btrim(p_delivery_address),
-    pg_catalog.coalesce(p_notes, ''), 'submitted', v_subtotal,
+    COALESCE(p_notes, ''), 'submitted', v_subtotal,
     p_delivery_fee_lkr, 0
   )
   returning * into v_order;
@@ -532,6 +555,11 @@ begin
     values (v_order.id, 'waiting')
     on conflict (order_id) do nothing;
   elsif p_new_status = 'cancelled' then
+    delete from public.delivery_jobs
+    where order_id = v_order.id
+      and status = 'waiting'
+      and rider_id is null;
+
     for v_item in
       select oi.product_id, oi.quantity
       from public.order_items oi
