@@ -15,6 +15,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +39,11 @@ fun OwnerFinanceScreen(user: SignedInUser, onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
+    var payoutMethod by remember { mutableStateOf("bank_transfer") }
+    var payoutReference by remember { mutableStateOf("") }
+    var payoutNote by remember { mutableStateOf("") }
+    var busyBatchId by remember { mutableStateOf<String?>(null) }
+    var actionMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(user.accessToken, refresh) {
@@ -125,12 +131,80 @@ fun OwnerFinanceScreen(user: SignedInUser, onBack: () -> Unit) {
             if (finance.batches.isEmpty()) Text("No settlement batches prepared.")
             finance.batches.forEach { batch ->
                 Card(shape = RoundedCornerShape(14.dp)) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("${batch.weekStart} – ${batch.weekEnd}", fontWeight = FontWeight.SemiBold)
                         Text("Status: ${batch.status} • ${batch.createdAt}", style = MaterialTheme.typography.bodySmall)
+                        if (batch.status == "prepared") {
+                            Button(
+                                onClick = {
+                                    busyBatchId = batch.id
+                                    actionMessage = null
+                                    scope.launch {
+                                        try {
+                                            OwnerFinanceRepository.approveSettlementBatch(user.accessToken, batch.id)
+                                            actionMessage = "Settlement batch approved."
+                                            refresh += 1
+                                        } catch (e: Exception) {
+                                            actionMessage = e.message ?: "Could not approve this batch."
+                                        } finally { busyBatchId = null }
+                                    }
+                                },
+                                enabled = busyBatchId == null,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (busyBatchId == batch.id) "Approving…" else "Approve settlement batch") }
+                        } else if (batch.status == "approved") {
+                            Text("Only use this after the money has actually been transferred outside USE ME.", style = MaterialTheme.typography.bodySmall)
+                            OutlinedTextField(
+                                value = payoutMethod,
+                                onValueChange = { payoutMethod = it.take(24) },
+                                label = { Text("Method: bank_transfer / cash / mobile_wallet / other") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = payoutReference,
+                                onValueChange = { payoutReference = it.take(120) },
+                                label = { Text("External payment confirmation reference") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = payoutNote,
+                                onValueChange = { payoutNote = it.take(500) },
+                                label = { Text("Note (optional)") },
+                                modifier = Modifier.fillMaxWidth(),
+                                minLines = 2
+                            )
+                            Button(
+                                onClick = {
+                                    busyBatchId = batch.id
+                                    actionMessage = null
+                                    scope.launch {
+                                        try {
+                                            OwnerFinanceRepository.recordSettlementPaid(
+                                                user.accessToken, batch.id, payoutMethod.trim(),
+                                                payoutReference.trim(), payoutNote.trim()
+                                            )
+                                            payoutReference = ""
+                                            payoutNote = ""
+                                            actionMessage = "Manual payment confirmation recorded. No money was transferred by the app."
+                                            refresh += 1
+                                        } catch (e: Exception) {
+                                            actionMessage = e.message ?: "Could not record payment confirmation."
+                                        } finally { busyBatchId = null }
+                                    }
+                                },
+                                enabled = busyBatchId == null && payoutReference.trim().length >= 3 &&
+                                    payoutMethod in listOf("bank_transfer", "cash", "mobile_wallet", "other"),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (busyBatchId == batch.id) "Recording…" else "Record externally completed payment") }
+                        } else if (batch.status == "paid") {
+                            Text("Recorded method: ${batch.payoutMethod} • Reference: ${batch.payoutReference}", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
+            actionMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
             Spacer(Modifier.height(4.dp))
             Text(
                 "Read-only: no settlement approval, payout or payment is initiated from this screen.",
