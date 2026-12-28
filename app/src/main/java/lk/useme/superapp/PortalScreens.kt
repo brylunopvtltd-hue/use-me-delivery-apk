@@ -48,9 +48,11 @@ private data class PortalModule(val title: String, val description: String)
 
 @Composable
 fun RolePortalDashboard(user: SignedInUser, onSignOut: () -> Unit) {
-    if (user.role == "shop_owner") {
-        ShopOwnerPortalScreen(user, onSignOut)
-        return
+    when (user.role) {
+        "shop_owner" -> { ShopOwnerPortalScreen(user, onSignOut); return }
+        "reseller" -> { ResellerPortalScreen(user, onSignOut); return }
+        "staff" -> { StaffPortalScreen(user, onSignOut); return }
+        "rider" -> { RiderPortalScreen(user, onSignOut); return }
     }
     val roleName = when (user.role) {
         "shop_owner" -> "Shop Owner"
