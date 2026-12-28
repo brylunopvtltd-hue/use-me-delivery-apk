@@ -98,6 +98,16 @@ returning id as product_id
 \gset
 select set_config('test.product_id', :'product_id', false);
 
+select
+  auth.uid() as storage_test_uid,
+  auth.jwt() -> 'app_metadata' ->> 'role' as storage_test_role,
+  storage.foldername(:'shop_id' || '/' || :'shop_owner_id' || '/fixture.webp') as storage_test_folders,
+  exists (
+    select 1 from public.shops s
+    where s.id::text = (storage.foldername(:'shop_id' || '/' || :'shop_owner_id' || '/fixture.webp'))[1]
+      and s.owner_id = auth.uid()
+  ) as storage_test_shop_match;
+
 insert into storage.objects(bucket_id, name)
 values ('useme-products', :'shop_id' || '/' || :'shop_owner_id' || '/fixture.webp');
 
