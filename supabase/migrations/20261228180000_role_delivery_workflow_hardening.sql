@@ -330,7 +330,8 @@ grant execute on function public.claim_delivery_job(uuid) to authenticated;
 -- accepted -> picked_up -> delivered transitions.
 create or replace function public.update_rider_delivery_status(
   p_job_id uuid,
-  p_new_status text
+  p_new_status text,
+  p_delivery_otp text default null
 )
 returns public.delivery_jobs
 language plpgsql
@@ -342,6 +343,7 @@ declare
   v_role text := auth.jwt() -> 'app_metadata' ->> 'role';
   v_expected_status text;
   v_order_status text;
+  v_otp_hash text;
   v_job public.delivery_jobs;
 begin
   if v_uid is null
@@ -378,6 +380,22 @@ begin
     raise exception 'This delivery is not assigned to you or its status has changed';
   end if;
 
+  if p_new_status = 'delivered' then
+    select o.delivery_otp_hash into v_otp_hash
+    from public.orders o
+    where o.id = v_job.order_id
+      and o.rider_id = v_uid
+      and o.status = 'picked_up';
+
+    if not found
+       or v_otp_hash is null
+       or p_delivery_otp is null
+       or extensions.crypt(p_delivery_otp, v_otp_hash) <> v_otp_hash
+    then
+      raise exception 'The customer delivery code is incorrect';
+    end if;
+  end if;
+
   update public.orders
      set status = v_order_status,
          updated_at = pg_catalog.now()
@@ -394,11 +412,14 @@ begin
 end;
 $$;
 
-revoke all on function public.update_rider_delivery_status(uuid, text)
+revoke all on function public.update_rider_delivery_status(uuid, text, text)
   from public, anon;
-grant execute on function public.update_rider_delivery_status(uuid, text)
+grant execute on function public.update_rider_delivery_status(uuid, text, text)
   to authenticated;
 
+
+alter table public.orders
+  add column if not exists delivery_otp_hash text;
 
 -- Reseller order creation is atomic: verify role/shop/product/stock, reserve
 -- stock, create the order, and create its line items in one transaction.
@@ -411,16 +432,18 @@ create or replace function public.create_reseller_order(
   p_delivery_fee_lkr numeric,
   p_items jsonb
 )
-returns public.orders
+returns jsonb
 language plpgsql
 security definer
 set search_path = ''
-as $$
+as $
 declare
   v_uid uuid := auth.uid();
   v_role text := auth.jwt() -> 'app_metadata' ->> 'role';
   v_order public.orders;
   v_item jsonb;
+  v_random_bytes bytea;
+  v_delivery_otp text;
   v_product_id uuid;
   v_quantity integer;
   v_price numeric;
@@ -514,15 +537,29 @@ begin
     v_subtotal := v_subtotal + (v_price * v_quantity);
   end loop;
 
+  v_random_bytes := extensions.gen_random_bytes(4);
+  v_delivery_otp := (
+    10000000 + (
+      (
+        pg_catalog.get_byte(v_random_bytes, 0)::bigint * 16777216
+        + pg_catalog.get_byte(v_random_bytes, 1)::bigint * 65536
+        + pg_catalog.get_byte(v_random_bytes, 2)::bigint * 256
+        + pg_catalog.get_byte(v_random_bytes, 3)::bigint
+      ) % 90000000
+    )
+  )::text;
+
   insert into public.orders (
     reseller_id, shop_id, customer_name, customer_phone, delivery_address,
-    notes, status, subtotal_lkr, delivery_fee_lkr, commission_lkr
+    notes, status, subtotal_lkr, delivery_fee_lkr, commission_lkr,
+    delivery_otp_hash
   )
   values (
     v_uid, p_shop_id, pg_catalog.btrim(p_customer_name),
     pg_catalog.btrim(p_customer_phone), pg_catalog.btrim(p_delivery_address),
     COALESCE(p_notes, ''), 'submitted', v_subtotal,
-    p_delivery_fee_lkr, 0
+    p_delivery_fee_lkr, 0,
+    extensions.crypt(v_delivery_otp, extensions.gen_salt('bf'))
   )
   returning * into v_order;
 
@@ -542,9 +579,9 @@ begin
     values (v_order.id, v_product_id, v_quantity, v_price);
   end loop;
 
-  return v_order;
+  return pg_catalog.to_jsonb(v_order) || pg_catalog.jsonb_build_object('delivery_otp', v_delivery_otp);
 end;
-$$;
+$;
 
 revoke all on function public.create_reseller_order(uuid, text, text, text, text, numeric, jsonb)
   from public, anon;
