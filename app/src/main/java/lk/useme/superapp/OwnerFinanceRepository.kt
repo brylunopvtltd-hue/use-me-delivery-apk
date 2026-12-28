@@ -55,6 +55,49 @@ object OwnerFinanceRepository {
     private val baseUrl: String get() = BuildConfig.SUPABASE_URL.trimEnd('/')
     private val publishableKey: String get() = BuildConfig.SUPABASE_PUBLISHABLE_KEY
 
+    suspend fun saveCommissionDraft(
+        token: String,
+        thirdPartyResellerPct: String,
+        thirdPartyPlatformPct: String,
+        ownShopResellerPct: String,
+        refundReviewDays: Int,
+        changeReason: String
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("p_third_party_reseller_pct", thirdPartyResellerPct.toBigDecimal())
+            .put("p_third_party_platform_pct", thirdPartyPlatformPct.toBigDecimal())
+            .put("p_own_shop_reseller_gross_profit_pct", ownShopResellerPct.toBigDecimal())
+            .put("p_refund_review_days", refundReviewDays)
+            .put("p_change_reason", changeReason)
+        val connection = (URL("$baseUrl/rest/v1/rpc/useme_save_commission_policy_draft").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            setRequestProperty("apikey", publishableKey)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) {
+                val detail = runCatching {
+                    val json = JSONObject(response)
+                    json.optString("message").ifBlank { json.optString("details") }
+                        .ifBlank { json.optString("hint") }.ifBlank { json.optString("code") }
+                }.getOrDefault("")
+                throw IllegalStateException(detail.ifBlank { "Could not save commission draft (HTTP $status)." })
+            }
+            JSONObject(response)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     suspend fun load(token: String): OwnerFinanceData = withContext(Dispatchers.IO) {
         val allocations = request(
             "order_financial_allocations?select=id,ownership_type,eligible_merchandise_lkr,cost_snapshot_lkr,gross_profit_lkr,reseller_commission_lkr,platform_fee_lkr,shop_owner_proceeds_lkr,refund_status,payment_reconciled,settlement_status,orders(order_code)&order=delivered_at.desc&limit=200",
