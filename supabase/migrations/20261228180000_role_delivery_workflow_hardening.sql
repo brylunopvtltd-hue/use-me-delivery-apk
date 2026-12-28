@@ -347,6 +347,8 @@ grant execute on function public.claim_delivery_job(uuid) to authenticated;
 create table if not exists public.order_delivery_secrets (
   order_id uuid primary key references public.orders(id) on delete cascade,
   otp_hash text not null,
+  failed_attempts integer not null default 0 check (failed_attempts >= 0),
+  locked_until timestamptz,
   created_at timestamptz not null default now()
 );
 alter table public.order_delivery_secrets enable row level security;
@@ -357,7 +359,7 @@ create or replace function public.update_rider_delivery_status(
   p_new_status text,
   p_delivery_otp text default null
 )
-returns public.delivery_jobs
+returns jsonb
 language plpgsql
 security definer
 set search_path = ''
@@ -368,6 +370,8 @@ declare
   v_expected_status text;
   v_order_status text;
   v_otp_hash text;
+  v_failed_attempts integer;
+  v_locked_until timestamptz;
   v_job public.delivery_jobs;
 begin
   if v_uid is null
@@ -390,6 +394,69 @@ begin
     raise exception 'Unsupported rider status transition';
   end if;
 
+  select * into v_job
+  from public.delivery_jobs dj
+  where dj.id = p_job_id
+    and dj.rider_id = v_uid
+    and dj.status = v_expected_status
+  for update;
+
+  if not found then
+    raise exception 'This delivery is not assigned to you or its status has changed';
+  end if;
+
+  if p_new_status = 'delivered' then
+    select s.otp_hash, s.failed_attempts, s.locked_until
+      into v_otp_hash, v_failed_attempts, v_locked_until
+    from public.order_delivery_secrets s
+    join public.orders o on o.id = s.order_id
+    where o.id = v_job.order_id
+      and o.rider_id = v_uid
+      and o.status = 'picked_up'
+    for update of s;
+
+    if not found or v_otp_hash is null then
+      raise exception 'The secure customer delivery code is unavailable';
+    end if;
+
+    if v_locked_until is not null and v_locked_until > pg_catalog.now() then
+      return pg_catalog.jsonb_build_object(
+        'ok', false,
+        'message', 'Too many incorrect codes. Try again in 15 minutes.'
+      );
+    end if;
+
+    if p_delivery_otp is null
+       or extensions.crypt(p_delivery_otp, v_otp_hash) <> v_otp_hash
+    then
+      update public.order_delivery_secrets
+         set failed_attempts = failed_attempts + 1,
+             locked_until = case
+               when failed_attempts + 1 >= 5
+                 then pg_catalog.now() + interval '15 minutes'
+               else locked_until
+             end
+       where order_id = v_job.order_id;
+
+      if v_failed_attempts + 1 >= 5 then
+        return pg_catalog.jsonb_build_object(
+          'ok', false,
+          'message', 'Too many incorrect codes. Try again in 15 minutes.'
+        );
+      end if;
+
+      return pg_catalog.jsonb_build_object(
+        'ok', false,
+        'message', 'The customer delivery code is incorrect.'
+      );
+    end if;
+
+    update public.order_delivery_secrets
+       set failed_attempts = 0,
+           locked_until = null
+     where order_id = v_job.order_id;
+  end if;
+
   update public.delivery_jobs
      set status = p_new_status,
          delivered_at = case when p_new_status = 'delivered'
@@ -401,24 +468,7 @@ begin
   returning * into v_job;
 
   if not found then
-    raise exception 'This delivery is not assigned to you or its status has changed';
-  end if;
-
-  if p_new_status = 'delivered' then
-    select s.otp_hash into v_otp_hash
-    from public.order_delivery_secrets s
-    join public.orders o on o.id = s.order_id
-    where o.id = v_job.order_id
-      and o.rider_id = v_uid
-      and o.status = 'picked_up';
-
-    if not found
-       or v_otp_hash is null
-       or p_delivery_otp is null
-       or extensions.crypt(p_delivery_otp, v_otp_hash) <> v_otp_hash
-    then
-      raise exception 'The customer delivery code is incorrect';
-    end if;
+    raise exception 'This delivery status has changed; refresh and try again';
   end if;
 
   update public.orders
@@ -433,7 +483,11 @@ begin
     raise exception 'The related order is not in the expected state';
   end if;
 
-  return v_job;
+  return pg_catalog.jsonb_build_object(
+    'ok', true,
+    'status', p_new_status,
+    'job_id', v_job.id
+  );
 end;
 $$;
 
