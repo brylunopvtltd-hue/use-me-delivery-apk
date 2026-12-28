@@ -83,6 +83,39 @@ def main() -> int:
             print("Service-role references are not allowed in this client migration.")
             failed = True
 
+    commission = MIGRATIONS / "20261228190000_commission_settlement_draft.sql"
+    if commission.exists():
+        sql = commission.read_text(encoding="utf-8")
+        required_commission = {
+            "draft policy defaults": "values (1, 'draft', 5, 5, 20, 3, 'weekly'",
+            "single active policy": "commission_policy_one_active",
+            "owner-only draft save": "create or replace function public.useme_save_commission_policy_draft",
+            "separate explicit activation": "create or replace function public.useme_activate_commission_policy",
+            "shop ownership classification": "create or replace function public.useme_set_shop_commission_type",
+            "private product cost table": "create table if not exists public.product_costs",
+            "private order cost snapshots": "create table if not exists public.order_item_cost_snapshots",
+            "cost snapshot trigger": "create trigger useme_order_item_cost_snapshot",
+            "delivered-order allocation snapshot": "create or replace function public.useme_snapshot_order_financials",
+            "three-day review hold": "review_expires_at",
+            "refund adjustment ledger": "refund_adjustment",
+            "owner payment reconciliation": "create or replace function public.useme_reconcile_order_payment",
+            "weekly settlement preparation": "create or replace function public.useme_prepare_weekly_settlement",
+            "settlement never auto-pays": "status text not null default 'prepared'",
+            "no client direct financial writes": "revoke insert, update, delete on public.commission_policy_versions",
+        }
+        for label, fragment in required_commission.items():
+            if fragment not in sql:
+                print(f"Missing commission/settlement invariant: {label}")
+                failed = True
+        if "create or replace function public.useme_activate_commission_policy" in sql:
+            activation = sql.split("create or replace function public.useme_activate_commission_policy",1)[1]
+            if "grant execute" not in activation:
+                print("Commission activation RPC must be owner-authenticated only.")
+                failed = True
+        if sql.count("commit;") != 1:
+            print("Commission migration must contain exactly one transaction commit.")
+            failed = True
+
     if failed:
         return 1
     print("Migration syntax and static security checks passed. No database was modified.")
