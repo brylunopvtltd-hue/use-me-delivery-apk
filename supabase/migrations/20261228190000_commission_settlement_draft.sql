@@ -548,7 +548,7 @@ begin
          payment_reconciled = true,
          payment_reconciled_by = v_actor,
          payment_reconciled_at = now()
-   where order_id = p_order_id and refund_status = 'none'
+   where order_id = p_order_id and refund_status in ('none','partial')
    returning * into v_result;
   if not found then raise exception 'Eligible delivered order allocation was not found or is on refund hold'; end if;
   insert into public.activity_logs(actor_id, action, entity_type, entity_id, details)
