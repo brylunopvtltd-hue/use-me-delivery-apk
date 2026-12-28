@@ -96,13 +96,22 @@ private fun UseMeApp() {
         val activeUser = signedInUser ?: return@LaunchedEffect
         while (true) {
             delay(45 * 60 * 1000L)
-            try {
-                signedInUser = AuthRepository.refreshSession(context, activeUser.refreshToken)
-            } catch (_: Exception) {
+            var refreshedUser: SignedInUser? = null
+            var attempts = 0
+            while (refreshedUser == null && attempts < 5) {
+                if (attempts > 0) delay(5 * 60 * 1000L)
+                try {
+                    refreshedUser = AuthRepository.refreshSession(context, activeUser.refreshToken)
+                } catch (_: Exception) {
+                    attempts += 1
+                }
+            }
+            if (refreshedUser == null) {
                 SessionStore.clear(context)
                 signedInUser = null
                 break
             }
+            signedInUser = refreshedUser
         }
     }
 
