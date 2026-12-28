@@ -1,3 +1,15 @@
+val supabaseUrl = providers.gradleProperty("supabaseUrl")
+    .orElse(providers.environmentVariable("USEME_SUPABASE_URL"))
+    .orElse("https://uejnjznuzkwlmmqqvkma.supabase.co")
+    .get()
+val supabasePublishableKey = providers.gradleProperty("supabasePublishableKey")
+    .orElse(providers.environmentVariable("USEME_SUPABASE_PUBLISHABLE_KEY"))
+    .orElse("")
+    .get()
+
+fun String.asBuildConfigLiteral(): String =
+    "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -13,11 +25,13 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "SUPABASE_URL", supabaseUrl.asBuildConfigLiteral())
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey.asBuildConfigLiteral())
     }
 
     buildFeatures {
         compose = true
-        buildConfig = false
+        buildConfig = true
     }
 
     packaging {
