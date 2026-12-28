@@ -44,6 +44,8 @@ private data class CartLine(val product: CatalogueProduct, val quantity: Int)
 @Composable
 fun ResellerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
     var products by remember { mutableStateOf<List<CatalogueProduct>>(emptyList()) }
+    var myOrders by remember { mutableStateOf<List<ResellerOrderRecord>>(emptyList()) }
+    var commissions by remember { mutableStateOf<List<CommissionRecord>>(emptyList()) }
     var cart by remember { mutableStateOf<List<CartLine>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
@@ -62,6 +64,8 @@ fun ResellerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
         error = null
         try {
             products = RoleWorkflowRepository.loadCatalogue(user.accessToken)
+            myOrders = RoleWorkflowRepository.loadResellerOrders(user.userId, user.accessToken)
+            commissions = RoleWorkflowRepository.loadCommissions(user.userId, user.accessToken)
         } catch (e: Exception) {
             error = e.message ?: "Unable to load the reseller catalogue."
         } finally {
@@ -215,7 +219,50 @@ fun ResellerPortalScreen(user: SignedInUser, onSignOut: () -> Unit) {
             }
         }
         notice?.let { PortalNotice(it) }
-        Text("Order history and commission records will appear here as the next workflow modules are connected.", style = MaterialTheme.typography.bodySmall)
+
+        Text("My orders (${myOrders.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (!loading && myOrders.isEmpty() && error == null) {
+            Text("You have not submitted any orders yet.")
+        }
+        myOrders.forEach { order ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(order.orderCode, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Status: " + order.status.uppercase(), color = MaterialTheme.colorScheme.primary)
+                    Text("Products LKR ${order.subtotalLkr} • Delivery LKR ${order.deliveryFeeLkr}")
+                    Text("Commission on order: LKR ${order.commissionLkr}", style = MaterialTheme.typography.bodySmall)
+                    Text(order.createdAt, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+
+        Text("Commission ledger (${commissions.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (!loading && commissions.isEmpty() && error == null) {
+            Text("No commission entries have been posted. Commission rates and settlement rules must be configured by the Owner before earnings are calculated.")
+        }
+        commissions.forEach { entry ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(entry.orderCode.ifBlank { "Order commission" }, fontWeight = FontWeight.SemiBold)
+                        Text(entry.status.uppercase(), style = MaterialTheme.typography.labelSmall)
+                    }
+                    Text("LKR ${entry.amountLkr}", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 
