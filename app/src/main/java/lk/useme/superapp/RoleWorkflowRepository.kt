@@ -27,7 +27,8 @@ data class WorkflowOrder(
     val status: String,
     val subtotalLkr: String,
     val deliveryFeeLkr: String,
-    val items: List<String> = emptyList()
+    val items: List<String> = emptyList(),
+    val deliveryOtp: String = ""
 )
 
 data class RiderDelivery(
@@ -116,7 +117,8 @@ object RoleWorkflowRepository {
             status = response.optString("status"),
             subtotalLkr = response.optString("subtotal_lkr"),
             deliveryFeeLkr = response.optString("delivery_fee_lkr"),
-            items = emptyList()
+            items = emptyList(),
+            deliveryOtp = response.optString("delivery_otp")
         )
     }
 
@@ -179,7 +181,7 @@ object RoleWorkflowRepository {
         request("POST", "rpc/claim_delivery_job", token, JSONObject().put("p_job_id", jobId))
     }
 
-    suspend fun updateDelivery(jobId: String, newStatus: String, token: String) =
+    suspend fun updateDelivery(jobId: String, newStatus: String, token: String, deliveryOtp: String? = null) =
         withContext(Dispatchers.IO) {
             require(newStatus in setOf("picked_up", "delivered")) {
                 "Unsupported rider delivery action."
@@ -188,7 +190,10 @@ object RoleWorkflowRepository {
                 "POST",
                 "rpc/update_rider_delivery_status",
                 token,
-                JSONObject().put("p_job_id", jobId).put("p_new_status", newStatus)
+                JSONObject()
+                    .put("p_job_id", jobId)
+                    .put("p_new_status", newStatus)
+                    .put("p_delivery_otp", deliveryOtp ?: JSONObject.NULL)
             )
         }
 
