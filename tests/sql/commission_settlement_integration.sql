@@ -149,7 +149,7 @@ select public.useme_approve_weekly_settlement(:'final_batch_id'::uuid);
 select public.useme_record_weekly_settlement_paid(
   :'final_batch_id'::uuid, 'other', 'TEST-REF-2026', 'Disposable test only'
 );
-do $
+do $test$
 begin
   if not exists (select 1 from public.settlement_batches
     where id = current_setting('test.final_batch_id')::uuid and status = 'paid') then
@@ -159,7 +159,7 @@ begin
     where batch_id = current_setting('test.final_batch_id')::uuid and status = 'batched') then
     raise exception 'Settlement ledger contains unpaid batched entries';
   end if;
-end $;
+end $test$;
 
 reset role;
 select 'USEME_COMMISSION_SETTLEMENT_INTEGRATION_OK' as result;
