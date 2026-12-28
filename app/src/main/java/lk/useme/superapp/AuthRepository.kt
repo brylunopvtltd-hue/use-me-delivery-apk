@@ -68,6 +68,20 @@ object AuthRepository {
             verifyAuthResponse(auth)
         }
 
+    suspend fun refreshSession(context: Context, refreshToken: String): SignedInUser =
+        withContext(Dispatchers.IO) {
+            requireConfigured()
+            require(refreshToken.isNotBlank()) { "The secure refresh token is missing." }
+            val auth = request(
+                method = "POST",
+                path = "/auth/v1/token?grant_type=refresh_token",
+                body = JSONObject().put("refresh_token", refreshToken)
+            ) as JSONObject
+            val user = verifyAuthResponse(auth)
+            SessionStore.save(context, user.refreshToken)
+            user
+        }
+
     suspend fun restoreSession(context: Context): SignedInUser? =
         withContext(Dispatchers.IO) {
             val refreshToken = SessionStore.read(context) ?: return@withContext null
