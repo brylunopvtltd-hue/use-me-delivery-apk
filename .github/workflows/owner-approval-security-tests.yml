@@ -5,6 +5,7 @@ on:
     branches: [android/fdroid-foundation]
     paths:
       - "security-drafts/owner-approval/**"
+      - "supabase/functions/owner-approval/**"
       - ".github/workflows/owner-approval-security-tests.yml"
   pull_request:
     paths:
@@ -44,6 +45,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check Owner approval Edge Function
+        run: deno check supabase/functions/owner-approval/index.ts
       - name: Build disposable Supabase-like schema
         run: psql -v ON_ERROR_STOP=1 -f security-drafts/owner-approval/staging_fixture.sql
       - name: Apply Draft 04 only to disposable database
