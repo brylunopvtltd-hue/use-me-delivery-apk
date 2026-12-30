@@ -42,6 +42,10 @@ set requested_role = case
       when role in ('shop_owner','reseller','staff','rider') then role
       else 'reseller'
     end,
+    role = case
+      when role = 'owner' or is_active is true then role
+      else 'reseller'
+    end,
     approval_status = case when is_active then 'approved' else 'pending' end;
 
 -- Trusted authorization check: profile must be active and role must match
@@ -139,11 +143,10 @@ begin
     from public.profiles p
     where p.id = new.id
       and p.role = 'owner'
-      and p.is_active is true
   ) then
     update public.profiles
     set requested_role = null,
-        approval_status = 'approved'
+        approval_status = case when is_active then 'approved' else 'pending' end
     where id = new.id;
     return new;
   end if;
@@ -195,11 +198,11 @@ begin
     raise exception 'Invalid actor or target';
   end if;
 
-  if p_action not in ('approve','reject') then
+  if p_action is null or p_action not in ('approve','reject') then
     raise exception 'Invalid approval action';
   end if;
 
-  if p_assigned_role not in ('shop_owner','reseller','staff','rider') then
+  if p_assigned_role is null or p_assigned_role not in ('shop_owner','reseller','staff','rider') then
     raise exception 'Invalid assigned role';
   end if;
 
