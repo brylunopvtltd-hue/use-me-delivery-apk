@@ -148,4 +148,84 @@ begin
   ) then raise exception 'Rejection audit event missing'; end if;
 end $$;
 
-select 'PASS: Draft 04 disposable PostgreSQL security assertions' as result;
+-- 7. Seed real rows in every protected business table, then prove that
+-- pending and JWT-role-mismatched users cannot read any of them.
+insert into auth.users(id,raw_user_meta_data)
+values ('80000000-0000-0000-0000-000000000008','{"requested_role":"rider"}');
+
+insert into public.orders(
+  id,order_code,reseller_id,shop_id,status,subtotal_lkr,delivery_fee_lkr,commission_lkr,rider_id
+) values (
+  '81000000-0000-0000-0000-000000000008','CI-SECURITY-01',
+  '20000000-0000-0000-0000-000000000002',
+  '40000000-0000-0000-0000-000000000004','ready',100,20,5,
+  '20000000-0000-0000-0000-000000000002'
+);
+insert into public.order_items(id,order_id,product_id,quantity)
+values (
+  '82000000-0000-0000-0000-000000000008',
+  '81000000-0000-0000-0000-000000000008',
+  '50000000-0000-0000-0000-000000000005',1
+);
+insert into public.delivery_jobs(id,order_id,rider_id,status)
+values (
+  '83000000-0000-0000-0000-000000000008',
+  '81000000-0000-0000-0000-000000000008',
+  '20000000-0000-0000-0000-000000000002','waiting'
+);
+insert into public.commission_ledger(id,reseller_id,order_id,amount_lkr,status)
+values (
+  '84000000-0000-0000-0000-000000000008',
+  '20000000-0000-0000-0000-000000000002',
+  '81000000-0000-0000-0000-000000000008',5,'pending'
+);
+insert into public.activity_logs(actor_id,action,entity_type,entity_id,details)
+values (
+  '20000000-0000-0000-0000-000000000002',
+  'ci.seed','order','81000000-0000-0000-0000-000000000008','{}'
+);
+
+select set_config('request.jwt.claims',
+  '{"sub":"80000000-0000-0000-0000-000000000008","app_metadata":{"role":"reseller"}}',false);
+set role authenticated;
+do $
+declare
+  table_name text;
+  visible_rows bigint;
+begin
+  foreach table_name in array array[
+    'activity_logs','commission_ledger','delivery_jobs',
+    'order_items','orders','products','shops'
+  ] loop
+    execute format('select count(*) from public.%I',table_name) into visible_rows;
+    if visible_rows <> 0 then
+      raise exception 'Pending account can read protected table % (% rows)',table_name,visible_rows;
+    end if;
+  end loop;
+  if (select count(*) from public.profiles where id=auth.uid()) <> 1 then
+    raise exception 'Pending account lost access to its own profile status';
+  end if;
+end $;
+reset role;
+
+select set_config('request.jwt.claims',
+  '{"sub":"30000000-0000-0000-0000-000000000003","app_metadata":{"role":"staff"}}',false);
+set role authenticated;
+do $
+declare
+  table_name text;
+  visible_rows bigint;
+begin
+  foreach table_name in array array[
+    'activity_logs','commission_ledger','delivery_jobs',
+    'order_items','orders','products','shops'
+  ] loop
+    execute format('select count(*) from public.%I',table_name) into visible_rows;
+    if visible_rows <> 0 then
+      raise exception 'JWT/profile role mismatch can read table % (% rows)',table_name,visible_rows;
+    end if;
+  end loop;
+end $;
+reset role;
+
+select 'PASS: Draft 04 disposable PostgreSQL security assertions (all business tables)' as result;
