@@ -175,12 +175,14 @@ async function withMockSupabase(
 
     if (url.pathname === "/rest/v1/profiles" && method === "PATCH") {
       const filters = [...url.searchParams.values()];
-      if (
-        state.profileStatus !== "pending" ||
-        !filters.includes("eq.pending") ||
-        !filters.includes("eq.false")
-      ) return respond([]);
       const patch = JSON.parse(String(init?.body ?? "{}"));
+      const isClaim = filters.includes("eq.pending") &&
+        filters.includes("eq.false") && state.profileStatus === "pending" &&
+        patch.approval_status === "reviewing";
+      const isRelease = filters.includes("eq.reviewing") &&
+        state.profileStatus === "reviewing" &&
+        patch.approval_status === "pending";
+      if (!isClaim && !isRelease) return respond([]);
       state.profileStatus = patch.approval_status;
       return respond([{ id: TARGET_ID }]);
     }
