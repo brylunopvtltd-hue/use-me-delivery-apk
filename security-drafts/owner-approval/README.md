@@ -79,3 +79,22 @@ There is currently no verified dedicated staging project. The other active USE M
 - No signup test against production.
 - No service-role key or password stored in GitHub.
 - No inactive/legacy Supabase project restored or repurposed.
+
+
+## Read-only production security audit (2026-12-30)
+
+No production writes were performed during this audit.
+
+- The private schema does not currently exist in production; none of the Draft 04 helper/finalize functions are deployed.
+- The auth.users table has exactly one non-internal trigger: useme_on_auth_user_created. It remains enabled and calls the existing SECURITY DEFINER bootstrap function. The Draft 04 zz_ trigger is not installed, so live trigger ordering has not yet been exercised.
+- The existing bootstrap function's EXECUTE ACL is limited to postgres and service_role; PUBLIC, anon, and authenticated do not have EXECUTE.
+- All eight current public business tables inspected have RLS enabled. Existing policies still rely in places on JWT app_metadata.role without a live active-profile check; Draft 04 restrictive guards are not deployed.
+- The existing product read policy contains the known shop-status condition defect (shops.status='approved' and shops.status='active' against the same status column). Draft 04's corrected policy remains a draft.
+- The database currently contains one profile (the active Owner) and zero rows in shops, products, orders, order_items, delivery_jobs, commission_ledger, and activity_logs. A read-only Owner-claim simulation could see the Owner profile; business-table access could not be meaningfully validated because those tables are empty. This is not an end-to-end Owner login test.
+- Security Advisor currently reports the previously known leaked-password-protection warning only.
+- The live Data API exposed-schema configuration could not be conclusively read from the database connection. Before any deployment, verify in the Supabase Dashboard that private is not in the exposed schema list. Do not assume that the schema name alone guarantees non-exposure.
+- Existing public table ACLs include anon, authenticated, and service_role; RLS is enabled on each inspected table. Review and minimize grants separately only after mapping the Android app's real API needs, to avoid breaking login or app workflows.
+
+## Audit outcome and blockers
+
+**Draft 04 remains unapproved for production.** Before deployment, verify the Data API schema allowlist in the Dashboard, create a genuinely disposable staging environment, run signup/trigger-order tests there, and test Owner sign-in and every role's real data access with representative test rows. The GitHub PostgreSQL fixture is a useful approximation, not a substitute for a Supabase staging project.
