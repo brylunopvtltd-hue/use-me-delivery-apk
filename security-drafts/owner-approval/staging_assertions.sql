@@ -188,7 +188,7 @@ values (
 select set_config('request.jwt.claims',
   '{"sub":"80000000-0000-0000-0000-000000000008","app_metadata":{"role":"reseller"}}',false);
 set role authenticated;
-do $
+do $$
 declare
   table_name text;
   visible_rows bigint;
@@ -205,13 +205,13 @@ begin
   if (select count(*) from public.profiles where id=auth.uid()) <> 1 then
     raise exception 'Pending account lost access to its own profile status';
   end if;
-end $;
+end $$;
 reset role;
 
 select set_config('request.jwt.claims',
   '{"sub":"30000000-0000-0000-0000-000000000003","app_metadata":{"role":"staff"}}',false);
 set role authenticated;
-do $
+do $$
 declare
   table_name text;
   visible_rows bigint;
@@ -225,7 +225,7 @@ begin
       raise exception 'JWT/profile role mismatch can read table % (% rows)',table_name,visible_rows;
     end if;
   end loop;
-end $;
+end $$;
 reset role;
 
 select 'PASS: Draft 04 disposable PostgreSQL security assertions (all business tables)' as result;
