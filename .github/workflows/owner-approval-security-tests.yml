@@ -1,0 +1,52 @@
+name: Owner approval SQL security tests
+
+on:
+  push:
+    branches: [android/fdroid-foundation]
+    paths:
+      - "security-drafts/owner-approval/**"
+      - ".github/workflows/owner-approval-security-tests.yml"
+  pull_request:
+    paths:
+      - "security-drafts/owner-approval/**"
+      - ".github/workflows/owner-approval-security-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-security-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: useme_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d useme_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGPASSWORD: postgres
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGDATABASE: useme_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Build disposable Supabase-like schema
+        run: psql -v ON_ERROR_STOP=1 -f security-drafts/owner-approval/staging_fixture.sql
+      - name: Apply Draft 04 only to disposable database
+        run: psql -v ON_ERROR_STOP=1 -f security-drafts/owner-approval/owner_approval_schema_draft_04.sql
+      - name: Run authorization and trigger assertions
+        run: psql -v ON_ERROR_STOP=1 -f security-drafts/owner-approval/staging_assertions.sql
