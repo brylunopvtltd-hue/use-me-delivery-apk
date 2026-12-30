@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - "security-drafts/owner-approval/**"
+      - "supabase/functions/owner-approval/**"
       - ".github/workflows/owner-approval-security-tests.yml"
   workflow_dispatch:
 
