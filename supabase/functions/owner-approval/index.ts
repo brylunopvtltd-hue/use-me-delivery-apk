@@ -70,7 +70,11 @@ Deno.serve(async (req: Request) => {
   try {
     const raw = await req.text();
     if (raw.length > 4096) return json(413, { error: "Request too large" }, origin);
-    body = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return json(400, { error: "JSON body must be an object" }, origin);
+    }
+    body = parsed as { action?: unknown; target_user_id?: unknown; role?: unknown };
   } catch {
     return json(400, { error: "Invalid JSON body" }, origin);
   }
