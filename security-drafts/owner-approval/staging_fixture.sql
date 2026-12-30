@@ -132,6 +132,14 @@ begin
  end loop;
 end $$;
 
+-- Mirror the basic Data API table privileges granted in Supabase.
+grant usage on schema public to anon, authenticated, service_role;
+grant select on all tables in schema public to authenticated;
+grant insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on function auth.uid() to authenticated, anon, service_role;
+grant execute on function auth.jwt() to authenticated, anon, service_role;
+
 create policy "products role read" on public.products
 for select to authenticated using (
   exists(select 1 from public.shops s where s.id=products.shop_id and s.status='approved' and products.status='active')
