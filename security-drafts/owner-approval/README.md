@@ -1,64 +1,80 @@
-# USE ME Owner Approval System — Draft 03
+# USE ME Owner Approval System — Draft 04
 
-**Status: draft only. Not deployed. Not applied to the production database.**
+**Status: source draft only. Not deployed. No production database changes made.**
 
-## Current verified baseline
+## Verified live baseline (2026-12-30)
 
-- Supabase project: USE ME production project (Postgres 17.x).
-- `profiles` currently has `role` and `is_active`; approval fields did not exist at review time.
-- Existing roles: `owner`, `shop_owner`, `reseller`, `staff`, `rider`.
-- Existing auth trigger: `useme_on_auth_user_created` on `auth.users`.
-- Existing trigger function is SECURITY DEFINER. Its EXECUTE permission for PUBLIC, anon, and authenticated was previously revoked and verified; the trigger remained enabled.
-- Existing Owner profile is active. No Owner account identifiers or secrets are included in these drafts.
+- Production Supabase project is active and healthy (Postgres 17).
+- `profiles` currently contains `role` and `is_active`; `requested_role` and `approval_status` are not yet columns.
+- Current roles: `owner`, `shop_owner`, `reseller`, `staff`, `rider`.
+- One active Owner profile exists. No account identifiers or credentials are included here.
+- Existing auth trigger `useme_on_auth_user_created` remains enabled. It creates non-Owner profiles inactive and currently assigns their requested role directly to `profiles.role`.
+- Its function is SECURITY DEFINER; EXECUTE was previously revoked from PUBLIC, anon and authenticated. Do not remove or replace the existing Owner bootstrap logic.
+- Current RLS policies mostly trust JWT role and do not consistently verify `profiles.is_active`.
+- Existing product-read policy incorrectly checks `shops.status` against both `approved` and `active`, although the shop status constraint allows only `pending`, `approved`, and `suspended`.
 
-## Files
+## Draft 04 files
 
-- `owner_approval_schema_draft_03.sql`: adds requested-role/approval fields, an internal active-role RLS helper, role-policy guards, and a second signup-normalization trigger.
-- `owner-approval/index.ts`: Edge Function for Owner approve/reject actions. It keeps the service-role key server-side.
-- This README: review and rollout requirements.
+- `owner_approval_schema_draft_04.sql`: approval fields, active-profile RLS guard, corrected product visibility, signup normalization trigger, and an internal finalize-and-audit RPC.
+- `owner-approval/index.ts`: Owner-only Edge Function, using a pinned Supabase JS SDK version.
+- This README: test and rollout plan.
 
-## Workflow
+## Intended workflow
 
-1. A new signup requests one of `shop_owner`, `reseller`, `staff`, or `rider`.
-2. The existing signup trigger runs first. The new `zz_` trigger runs afterward and normalizes every non-Owner profile to role `reseller`, inactive, and `pending`; the requested role is stored only for display.
-3. The existing Owner bootstrap path is preserved because its trigger function is not replaced.
-4. The Owner reviews the pending request through the Edge Function.
-5. Approve assigns the Owner-selected role, marks the profile active/approved, then updates trusted Auth `app_metadata.role`. The RLS helper requires active profile role and JWT role to match.
-6. Reject leaves the profile inactive with role `reseller` and status `rejected`.
-7. The user refreshes the session or signs in again to receive the new trusted role claim.
+1. New signup requests `shop_owner`, `reseller`, `staff`, or `rider`.
+2. Existing auth trigger remains first and preserves Owner bootstrap. The second `zz_` trigger runs after it and forces every non-Owner profile to `role=reseller`, `is_active=false`, `approval_status=pending`; requested role is stored only for display.
+3. Pending users can read only their own profile status. Restrictive policies block inactive/pending/rejected users from business tables.
+4. An active Owner authenticates through Supabase Auth. The Edge Function checks the verified user, trusted `app_metadata.role`, and active Owner profile.
+5. The function atomically claims a pending request as `reviewing`, updates trusted Auth metadata, then calls a service-role-only database RPC.
+6. The RPC finalizes profile role/status and writes the audit event in one database transaction.
+7. If Auth or RPC finalization fails, the account remains inactive; compensation attempts restore the previous Auth metadata and pending state.
+8. Approved users must refresh their session or sign in again to receive the trusted role claim. Rejected users remain inactive.
 
-## Critical review notes
+## Security design decisions
 
-- **Do not deploy the Edge Function before the SQL migration is reviewed and applied.**
-- The SQL migration replaces the current role policies with guarded equivalents. Compare every policy against the live database immediately before any migration; if policies have changed since the captured snapshot, stop and reconcile rather than applying this draft unchanged.
-- The existing product read policy contains a condition requiring `shops.status` to be both `approved` and `active`. This draft intentionally preserves that existing expression rather than silently changing unrelated shop visibility behavior.
-- The migration creates a `private` schema. Confirm it is not listed among exposed Data API schemas.
-- The signup normalization trigger depends on PostgreSQL's alphabetical ordering of same-event triggers: `zz_useme_normalize_new_signup_profile` runs after `useme_on_auth_user_created`. Verify this in staging.
-- Edge Function CORS requires exact origins in `ALLOWED_ORIGINS`; do not use `*`. Native Android calls without an Origin header still require a valid user JWT.
-- Never put `SUPABASE_SERVICE_ROLE_KEY` in Android, web frontend, GitHub Actions artifacts, or public source. Configure it only as an Edge Function secret.
-- Auth Admin updates and Postgres updates are not one atomic transaction. The function uses fail-closed ordering and compensating updates; staging tests must include simulated Auth and audit failures.
-- Existing access tokens do not automatically receive new `app_metadata` claims. Users must refresh their session or sign in again.
-- The current Owner account must be tested before rollout. Do not alter Owner bootstrap/recovery logic as part of this draft.
+- Existing business ownership/row-scope policies are preserved. A new **restrictive** active-profile policy is layered over them, rather than dropping and recreating all policies.
+- The existing product read policy alone is replaced to use `shops.status='approved'` and `products.status='active'` as separate checks.
+- Authorization reads signed `app_metadata` and the live profile. User-editable `raw_user_meta_data` is display-only and never grants access.
+- Internal helper is in the non-exposed `private` schema with a fixed empty search path and restricted EXECUTE.
+- Finalize RPC is in `public` only because PostgREST RPC is used by the Edge Function. EXECUTE is revoked from PUBLIC, anon and authenticated and granted only to service_role. It uses a fixed empty search path and schema-qualified objects.
+- Edge Function requires JWT verification, validates the token with Auth `getUser`, restricts browser origins to exact allowlist entries, rejects self-review, protects Owner accounts, and prevents concurrent decisions with a `reviewing` claim.
+- Supabase JS dependency is pinned to `2.121.0`.
+- Never place the service-role key in Android, browser code, public GitHub source, or build artifacts. Configure it only as an Edge Function secret.
 
-## Required staging tests before production approval
+## Staging limitation
 
-1. New signup requesting each allowed role: profile must be `role=reseller`, `is_active=false`, `approval_status=pending`, and requested role stored separately.
-2. Tampered request such as `owner`, unknown role, or missing role: must remain pending reseller.
-3. Pending account cannot read/write business tables through REST even if it forges user metadata.
-4. Pending account can read only its own profile to display pending status.
-5. Active Owner can list and approve/reject pending requests.
-6. Non-Owner, inactive Owner, and expired/invalid JWT cannot approve.
-7. Owner cannot approve/reject itself or alter another Owner account.
-8. Rejected account remains inactive and cannot use business tables.
-9. Approved user receives matching profile role and Auth `app_metadata.role` after session refresh.
-10. Every successful decision creates an activity log.
-11. Simulate Auth Admin failure and audit insert failure; verify compensating updates leave the account inactive.
-12. Run Supabase Security Advisor and full role-by-role RLS tests.
+There is currently no verified dedicated staging project. The other active USE ME Supabase project may be an older live backend, so it must **not** be treated as disposable staging. Inactive projects must not be restored or repurposed without first confirming their ownership and contents. Do not apply this draft to production as a substitute for staging.
 
-## Not included
+## Required staging tests
 
-- No production deployment.
-- No migration execution.
+1. Signup requesting each allowed role: `role=reseller`, inactive, pending, and requested role stored separately.
+2. Tampered `owner`, unknown, or missing requested role: still inactive reseller/pending.
+3. Pending, reviewing, and rejected accounts cannot access any business table even with forged user metadata.
+4. Pending user can read only their own profile status.
+5. Owner can read pending requests and approve/reject; non-Owner, inactive Owner, invalid JWT, and expired JWT cannot.
+6. Owner cannot self-approve or modify another Owner.
+7. Approved user has matching profile role and Auth `app_metadata.role` after re-login.
+8. Reject leaves account inactive and inaccessible.
+9. Concurrent approvals: only one request claim succeeds.
+10. Auth Admin failure: profile remains inactive and returns to pending where possible.
+11. Finalize RPC or audit insert failure: transaction rolls back; account remains inactive; Auth metadata compensation is checked.
+12. Product visibility: reseller sees only active products from approved shops; Owner/staff and shop owner retain intended access.
+13. Run Security Advisor and verify each table's RLS policies and grants.
+14. Verify the existing Owner can sign in and access all Owner pages before and after rollout.
+
+## Rollout order
+
+1. Obtain a disposable staging environment.
+2. Apply Draft 04 SQL there and inspect trigger order, grants, RLS and advisors.
+3. Deploy Edge Function to staging with exact `ALLOWED_ORIGINS` and server-side secrets; keep `verify_jwt=true`.
+4. Run every staging test above.
+5. Back up production schema and capture current policies/triggers.
+6. Only then schedule the production migration, verify Owner access, deploy function, and test with controlled test accounts.
+
+## Explicitly not done
+
+- No migration applied to production.
+- No Edge Function deployed.
 - No signup test against production.
-- No Owner password or account identifier.
-- No service-role key or other backend secret.
+- No service-role key or password stored in GitHub.
+- No inactive/legacy Supabase project restored or repurposed.
