@@ -102,3 +102,181 @@ Deno.test("approval requires an allowlisted role", async () => {
   }));
   if (response.status !== 400) throw new Error(`Expected 400, got ${response.status}`);
 });
+
+
+const OWNER_ID = "10000000-0000-4000-8000-000000000001";
+const TARGET_ID = "80000000-0000-4000-8000-000000000008";
+
+type MockOptions = {
+  invalidToken?: boolean;
+  inactiveOwner?: boolean;
+  authUpdateFails?: boolean;
+  finalizeFails?: boolean;
+};
+
+async function withMockSupabase(
+  options: MockOptions,
+  run: (state: { profileStatus: string; authRole: string; authUpdateCount: number }) => Promise<void>,
+) {
+  const state = {
+    profileStatus: "pending",
+    authRole: "reseller",
+    authUpdateCount: 0,
+  };
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    const respond = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    if (url.pathname === "/auth/v1/user" && method === "GET") {
+      if (options.invalidToken || headers.get("Authorization") !== "Bearer test-token") {
+        return respond({ message: "Invalid JWT" }, 401);
+      }
+      return respond({
+        id: OWNER_ID,
+        app_metadata: { role: "owner" },
+        user_metadata: {},
+      });
+    }
+
+    if (url.pathname === "/rest/v1/profiles" && method === "GET") {
+      const id = url.searchParams.get("id")?.replace("eq.", "");
+      if (id === OWNER_ID) {
+        return respond({
+          id: OWNER_ID,
+          role: "owner",
+          is_active: !options.inactiveOwner,
+        });
+      }
+      if (id === TARGET_ID) {
+        return respond({
+          id: TARGET_ID,
+          role: "reseller",
+          requested_role: "rider",
+          approval_status: state.profileStatus,
+          is_active: false,
+        });
+      }
+      return respond(null, 406);
+    }
+
+    if (url.pathname === "/auth/v1/admin/users/" + TARGET_ID && method === "GET") {
+      return respond({
+        user: { id: TARGET_ID, app_metadata: { role: state.authRole, marker: "keep-me" } },
+      });
+    }
+
+    if (url.pathname === "/rest/v1/profiles" && method === "PATCH") {
+      const filters = [...url.searchParams.values()];
+      if (
+        state.profileStatus !== "pending" ||
+        !filters.includes("eq.pending") ||
+        !filters.includes("eq.false")
+      ) return respond([]);
+      const patch = JSON.parse(String(init?.body ?? "{}"));
+      state.profileStatus = patch.approval_status;
+      return respond([{ id: TARGET_ID }]);
+    }
+
+    if (url.pathname === "/auth/v1/admin/users/" + TARGET_ID && method === "PUT") {
+      state.authUpdateCount++;
+      if (options.authUpdateFails && state.authUpdateCount === 1) {
+        return respond({ message: "simulated Auth Admin failure" }, 500);
+      }
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      state.authRole = body.app_metadata?.role ?? state.authRole;
+      return respond({ user: { id: TARGET_ID, app_metadata: body.app_metadata } });
+    }
+
+    if (url.pathname === "/rest/v1/rpc/useme_finalize_owner_approval" && method === "POST") {
+      if (options.finalizeFails) return respond({ message: "simulated RPC failure" }, 500);
+      state.profileStatus = "approved";
+      return respond({ success: true, status: "approved" });
+    }
+
+    return respond({ message: "Unhandled mock request", path: url.pathname, method }, 500);
+  };
+
+  try {
+    await run(state);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+function approvalRequest(): Request {
+  return request("POST", JSON.stringify({
+    action: "approve",
+    target_user_id: TARGET_ID,
+    role: "rider",
+  }), {
+    "Content-Type": "application/json",
+    Authorization: "Bearer test-token",
+  });
+}
+
+Deno.test("rejects an invalid Supabase session", async () => {
+  await withMockSupabase({ invalidToken: true }, async () => {
+    const response = await handleRequest(approvalRequest());
+    if (response.status !== 401) throw new Error(`Expected 401, got ${response.status}`);
+  });
+});
+
+Deno.test("rejects an inactive Owner profile even with an Owner JWT claim", async () => {
+  await withMockSupabase({ inactiveOwner: true }, async () => {
+    const response = await handleRequest(approvalRequest());
+    if (response.status !== 403) throw new Error(`Expected 403, got ${response.status}`);
+  });
+});
+
+Deno.test("only one concurrent Owner decision can claim a pending request", async () => {
+  await withMockSupabase({}, async (state) => {
+    const [first, second] = await Promise.all([
+      handleRequest(approvalRequest()),
+      handleRequest(approvalRequest()),
+    ]);
+    const statuses = [first.status, second.status].sort((a, b) => a - b);
+    if (statuses[0] !== 200 || statuses[1] !== 409) {
+      throw new Error(`Expected one 200 and one 409; got ${statuses.join(", ")}`);
+    }
+    if (state.profileStatus !== "approved") {
+      throw new Error(`Expected approved state, got ${state.profileStatus}`);
+    }
+  });
+});
+
+Deno.test("Auth Admin failure restores pending state and leaves the user inactive", async () => {
+  await withMockSupabase({ authUpdateFails: true }, async (state) => {
+    const response = await handleRequest(approvalRequest());
+    if (response.status !== 502) throw new Error(`Expected 502, got ${response.status}`);
+    if (state.profileStatus !== "pending") {
+      throw new Error(`Expected pending state, got ${state.profileStatus}`);
+    }
+    if (state.authRole !== "reseller") {
+      throw new Error(`Expected original auth role, got ${state.authRole}`);
+    }
+  });
+});
+
+Deno.test("finalize RPC failure compensates Auth metadata and returns request to pending", async () => {
+  await withMockSupabase({ finalizeFails: true }, async (state) => {
+    const response = await handleRequest(approvalRequest());
+    if (response.status !== 500) throw new Error(`Expected 500, got ${response.status}`);
+    if (state.profileStatus !== "pending") {
+      throw new Error(`Expected pending state after compensation, got ${state.profileStatus}`);
+    }
+    if (state.authRole !== "reseller") {
+      throw new Error(`Expected original auth role after compensation, got ${state.authRole}`);
+    }
+    if (state.authUpdateCount !== 2) {
+      throw new Error(`Expected Auth update and rollback, got ${state.authUpdateCount} calls`);
+    }
+  });
+});
