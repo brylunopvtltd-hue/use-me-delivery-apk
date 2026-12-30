@@ -1,18 +1,15 @@
-// USE ME Owner Approval Edge Function — Draft 03
-// NOT DEPLOYED. Deploy only after the matching RLS migration is reviewed/applied.
-// Required server-side secrets: SUPABASE_URL, SUPABASE_ANON_KEY,
-// SUPABASE_SERVICE_ROLE_KEY, ALLOWED_ORIGINS (comma-separated exact origins).
+// USE ME Owner Approval Edge Function — Draft 04
+// Not deployed. Requires the matching Draft 04 SQL migration first.
+// Keep SUPABASE_SERVICE_ROLE_KEY and all secrets server-side.
 
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const ALLOWED_ORIGINS = new Set(
   (Deno.env.get("ALLOWED_ORIGINS") ?? "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean),
+    .split(",").map((value) => value.trim()).filter(Boolean),
 );
 
 const ALLOWED_ROLES = new Set(["shop_owner", "reseller", "staff", "rider"]);
@@ -22,6 +19,7 @@ function json(status: number, body: Record<string, unknown>, origin?: string) {
   const headers = new Headers({
     "Content-Type": "application/json",
     "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
     "Vary": "Origin",
   });
   if (origin && ALLOWED_ORIGINS.has(origin)) {
@@ -57,9 +55,41 @@ Deno.serve(async (req: Request) => {
     return json(405, { error: "Method not allowed" }, origin);
   }
 
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
+    return json(500, { error: "Server configuration is incomplete" }, origin);
+  }
+
+  const declaredLength = Number(req.headers.get("Content-Length") ?? "0");
+  if (declaredLength > 4096) return json(413, { error: "Request too large" }, origin);
+
   const authorization = req.headers.get("Authorization") ?? "";
   const match = authorization.match(/^Bearer\s+(.+)$/i);
   if (!match) return json(401, { error: "Authentication required" }, origin);
+
+  let body: { action?: unknown; target_user_id?: unknown; role?: unknown };
+  try {
+    const raw = await req.text();
+    if (raw.length > 4096) return json(413, { error: "Request too large" }, origin);
+    body = JSON.parse(raw);
+  } catch {
+    return json(400, { error: "Invalid JSON body" }, origin);
+  }
+
+  const action = body.action;
+  const targetUserId = body.target_user_id;
+  const selectedRole = body.role;
+
+  if (
+    (action !== "approve" && action !== "reject") ||
+    typeof targetUserId !== "string" ||
+    !UUID_RE.test(targetUserId)
+  ) {
+    return json(400, { error: "Invalid action or target user ID" }, origin);
+  }
+
+  if (action === "approve" && (typeof selectedRole !== "string" || !ALLOWED_ROLES.has(selectedRole))) {
+    return json(400, { error: "A valid approval role is required" }, origin);
+  }
 
   const token = match[1];
   const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -92,31 +122,8 @@ Deno.serve(async (req: Request) => {
     return json(403, { error: "Active Owner access required" }, origin);
   }
 
-  let body: { action?: unknown; target_user_id?: unknown; role?: unknown };
-  try {
-    body = await req.json();
-  } catch {
-    return json(400, { error: "Invalid JSON body" }, origin);
-  }
-
-  const action = body.action;
-  const targetUserId = body.target_user_id;
-  const selectedRole = body.role;
-
-  if (
-    (action !== "approve" && action !== "reject") ||
-    typeof targetUserId !== "string" ||
-    !UUID_RE.test(targetUserId)
-  ) {
-    return json(400, { error: "Invalid action or target user ID" }, origin);
-  }
-
   if (targetUserId === caller.id) {
-    return json(400, { error: "Owner cannot approve or reject their own account" }, origin);
-  }
-
-  if (action === "approve" && (typeof selectedRole !== "string" || !ALLOWED_ROLES.has(selectedRole))) {
-    return json(400, { error: "A valid approval role is required" }, origin);
+    return json(400, { error: "Owner cannot approve or reject its own account" }, origin);
   }
 
   const { data: targetProfile, error: targetProfileError } = await admin
@@ -133,89 +140,87 @@ Deno.serve(async (req: Request) => {
     return json(403, { error: "Owner account cannot be changed by this workflow" }, origin);
   }
 
-  if (targetProfile.approval_status !== "pending" || targetProfile.is_active === true) {
+  if (
+    targetProfile.role !== "reseller" ||
+    targetProfile.approval_status !== "pending" ||
+    targetProfile.is_active !== false
+  ) {
     return json(409, { error: "Only pending inactive registrations can be reviewed" }, origin);
   }
 
-  const { data: targetAuthData, error: targetAuthError } = await admin.auth.admin.getUserById(targetUserId);
+  const { data: targetAuthData, error: targetAuthError } =
+    await admin.auth.admin.getUserById(targetUserId);
   const targetAuthUser = targetAuthData.user;
+
   if (targetAuthError || !targetAuthUser) {
     return json(404, { error: "Authentication account not found" }, origin);
   }
+  if (targetAuthUser.app_metadata?.role === "owner") {
+    return json(403, { error: "Owner authentication account is protected" }, origin);
+  }
 
-  const previousAppMetadata = { ...(targetAuthUser.app_metadata ?? {}) };
-  const previousRole = previousAppMetadata.role;
-  const finalRole = action === "approve" ? selectedRole as string : "reseller";
-
-  // Fail closed: the profile update is made first. The RLS helper in the
-  // matching migration denies access until the JWT app_metadata role matches.
-  const { data: changedRows, error: profileUpdateError } = await admin
+  // Atomic claim prevents two Owners' sessions from deciding the same request.
+  const { data: claimedRows, error: claimError } = await admin
     .from("profiles")
-    .update({
-      role: finalRole,
-      is_active: action === "approve",
-      approval_status: action === "approve" ? "approved" : "rejected",
-    })
+    .update({ approval_status: "reviewing" })
     .eq("id", targetUserId)
+    .eq("role", "reseller")
     .eq("approval_status", "pending")
     .eq("is_active", false)
     .select("id");
 
-  if (profileUpdateError || !changedRows || changedRows.length !== 1) {
-    return json(409, { error: "Request changed during review; refresh and try again" }, origin);
+  if (claimError || !claimedRows || claimedRows.length !== 1) {
+    return json(409, { error: "Request is already being reviewed; refresh the list" }, origin);
   }
 
-  const nextAppMetadata = { ...previousAppMetadata, role: finalRole };
+  const previousAppMetadata = { ...(targetAuthUser.app_metadata ?? {}) };
+  const finalRole = action === "approve" ? selectedRole as string : "reseller";
   const { error: authUpdateError } = await admin.auth.admin.updateUserById(targetUserId, {
-    app_metadata: nextAppMetadata,
+    app_metadata: { ...previousAppMetadata, role: finalRole },
   });
 
   if (authUpdateError) {
-    await admin.from("profiles").update({
-      role: targetProfile.role,
-      is_active: false,
-      approval_status: "pending",
-    }).eq("id", targetUserId);
-
-    return json(502, { error: "Could not update trusted authentication role; profile was returned to pending where possible" }, origin);
+    await admin.from("profiles")
+      .update({ approval_status: "pending" })
+      .eq("id", targetUserId)
+      .eq("approval_status", "reviewing");
+    return json(502, { error: "Could not update trusted authentication role; request remains inactive" }, origin);
   }
 
-  const { error: auditError } = await admin.from("activity_logs").insert({
-    actor_id: caller.id,
-    action: action === "approve" ? "registration.approved" : "registration.rejected",
-    entity_type: "profile",
-    entity_id: targetUserId,
-    details: {
-      requested_role: targetProfile.requested_role,
-      assigned_role: finalRole,
-      decision: action,
+  // This RPC changes profile status and writes the audit row in one DB transaction.
+  const { data: finalized, error: finalizeError } = await admin.rpc(
+    "useme_finalize_owner_approval",
+    {
+      p_actor_id: caller.id,
+      p_target_user_id: targetUserId,
+      p_action: action,
+      p_assigned_role: finalRole,
     },
-  });
+  );
 
-  if (auditError) {
-    // Attempt a full compensation so a decision without an audit entry is not
-    // silently accepted. Existing sessions keep old JWT claims until refreshed.
-    if (previousRole === undefined || previousRole === null) {
-      delete previousAppMetadata.role;
-    }
-    await admin.auth.admin.updateUserById(targetUserId, {
+  if (finalizeError || !finalized) {
+    const { error: rollbackAuthError } = await admin.auth.admin.updateUserById(targetUserId, {
       app_metadata: previousAppMetadata,
     });
-    await admin.from("profiles").update({
-      role: targetProfile.role,
-      is_active: false,
-      approval_status: "pending",
-    }).eq("id", targetUserId);
 
-    return json(500, { error: "Audit log failed; approval/rejection was rolled back where possible" }, origin);
+    if (!rollbackAuthError) {
+      await admin.from("profiles")
+        .update({ approval_status: "pending" })
+        .eq("id", targetUserId)
+        .eq("approval_status", "reviewing");
+    }
+
+    return json(500, {
+      error: rollbackAuthError
+        ? "Finalization failed; account remains inactive in reviewing state and needs Owner recovery"
+        : "Finalization failed; trusted role was restored and request returned to pending",
+    }, origin);
   }
 
   return json(200, {
     success: true,
     action,
-    user_id: targetUserId,
-    assigned_role: finalRole,
-    approval_status: action === "approve" ? "approved" : "rejected",
+    result: finalized,
     message: "The user must refresh their session or sign in again to receive the updated role.",
   }, origin);
 });
