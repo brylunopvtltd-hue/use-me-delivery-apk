@@ -59,6 +59,11 @@ Deno.serve(async (req: Request) => {
     return json(500, { error: "Server configuration is incomplete" }, origin);
   }
 
+  const contentType = req.headers.get("Content-Type") ?? "";
+  if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
+    return json(415, { error: "Content-Type must be application/json" }, origin);
+  }
+
   const declaredLength = Number(req.headers.get("Content-Length") ?? "0");
   if (declaredLength > 4096) return json(413, { error: "Request too large" }, origin);
 
