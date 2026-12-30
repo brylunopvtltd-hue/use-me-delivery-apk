@@ -11,6 +11,7 @@
 - Existing auth trigger `useme_on_auth_user_created` remains enabled. It creates non-Owner profiles inactive and currently assigns their requested role directly to `profiles.role`.
 - Its function is SECURITY DEFINER; EXECUTE was previously revoked from PUBLIC, anon and authenticated. Do not remove or replace the existing Owner bootstrap logic.
 - Current RLS policies mostly trust JWT role and do not consistently verify `profiles.is_active`.
+- The existing auth trigger already marks new non-Owner profiles inactive, but stores the requested role directly in `profiles.role`; Draft 04 normalizes that to reseller and keeps the request separately.
 - Existing product-read policy incorrectly checks `shops.status` against both `approved` and `active`, although the shop status constraint allows only `pending`, `approved`, and `suspended`.
 
 ## Draft 04 files
@@ -23,7 +24,7 @@
 
 1. New signup requests `shop_owner`, `reseller`, `staff`, or `rider`.
 2. Existing auth trigger remains first and preserves Owner bootstrap. The second `zz_` trigger runs after it and forces every non-Owner profile to `role=reseller`, `is_active=false`, `approval_status=pending`; requested role is stored only for display.
-3. Pending users can read only their own profile status. Restrictive policies block inactive/pending/rejected users from business tables.
+3. The second `zz_` trigger preserves any Owner profile (including an inactive Owner needing recovery) and normalizes only non-Owner signups. Pending users can read only their own profile status. Restrictive policies block inactive/pending/rejected users from business tables.
 4. An active Owner authenticates through Supabase Auth. The Edge Function checks the verified user, trusted `app_metadata.role`, and active Owner profile.
 5. The function atomically claims a pending request as `reviewing`, updates trusted Auth metadata, then calls a service-role-only database RPC.
 6. The RPC finalizes profile role/status and writes the audit event in one database transaction.
@@ -32,7 +33,7 @@
 
 ## Security design decisions
 
-- Existing business ownership/row-scope policies are preserved. A new **restrictive** active-profile policy is layered over them, rather than dropping and recreating all policies.
+- Existing business ownership/row-scope policies are preserved. A new **restrictive** active-profile policy is layered over them, rather than dropping and recreating all policies. The `profiles` backfill keeps inactive users pending and does not auto-reactivate an inactive Owner.
 - The existing product read policy alone is replaced to use `shops.status='approved'` and `products.status='active'` as separate checks.
 - Authorization reads signed `app_metadata` and the live profile. User-editable `raw_user_meta_data` is display-only and never grants access.
 - Internal helper is in the non-exposed `private` schema with a fixed empty search path and restricted EXECUTE.
