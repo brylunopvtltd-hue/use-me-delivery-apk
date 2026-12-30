@@ -30,7 +30,7 @@ function json(status: number, body: Record<string, unknown>, origin?: string) {
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-Deno.serve(async (req: Request) => {
+export async function handleRequest(req: Request) {
   const origin = req.headers.get("Origin") ?? undefined;
 
   if (origin && !ALLOWED_ORIGINS.has(origin)) {
@@ -232,4 +232,8 @@ Deno.serve(async (req: Request) => {
     result: finalized,
     message: "The user must refresh their session or sign in again to receive the updated role.",
   }, origin);
-});
+}
+
+if (import.meta.main) {
+  Deno.serve(handleRequest);
+}
