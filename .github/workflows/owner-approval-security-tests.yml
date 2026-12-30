@@ -52,6 +52,8 @@ jobs:
           deno-version: v2.x
       - name: Type-check Owner approval Edge Function
         run: deno check supabase/functions/owner-approval/index.ts
+      - name: Lint Owner approval Edge Function
+        run: deno lint supabase/functions/owner-approval/index.ts
       - name: Build disposable Supabase-like schema
         run: psql -v ON_ERROR_STOP=1 -f security-drafts/owner-approval/staging_fixture.sql
       - name: Apply Draft 04 only to disposable database
